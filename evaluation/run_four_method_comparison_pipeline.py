@@ -58,6 +58,15 @@ def parse_args() -> argparse.Namespace:
         help="effective Egerstedt radius that must cover the complete domain",
     )
     parser.add_argument(
+        "--baseline-measurements",
+        choices=("oracle", "noisy"),
+        default="oracle",
+        help=(
+            "oracle: baselines read noise-free truth fields (legacy); noisy: "
+            "baselines sense them with the proposed method's noise levels"
+        ),
+    )
+    parser.add_argument(
         "--output-dir", "-o", type=Path, default=DEFAULT_OUTPUT_DIRECTORY
     )
     parser.add_argument("--episodes", type=int, default=None)
@@ -87,6 +96,7 @@ def run_four_method_comparison_pipeline(
     output_directory: str | Path,
     *,
     egerstedt_full_range: float = DEFAULT_EGERSTEDT_FULL_RANGE,
+    baseline_measurements: str = "oracle",
     episodes: int | None = None,
     num_steps: int | None = None,
     bootstrap_samples: int = 2000,
@@ -118,6 +128,8 @@ def run_four_method_comparison_pipeline(
         raise ValueError("dpi must be an integer of at least 72")
     if not isinstance(progress, bool) or not isinstance(reuse_raw, bool):
         raise TypeError("progress and reuse_raw must be booleans")
+    if baseline_measurements not in ("oracle", "noisy"):
+        raise ValueError("baseline_measurements must be 'oracle' or 'noisy'")
 
     root = Path(output_directory)
     multifidelity_raw = root / "multifidelity" / "raw.npz"
@@ -159,6 +171,7 @@ def run_four_method_comparison_pipeline(
             lambda callback: run_egerstedt_comparison(
                 multifidelity_raw,
                 egerstedt_lr_raw,
+                measurement_model=baseline_measurements,
                 progress_callback=callback,
             ),
         )
@@ -169,6 +182,7 @@ def run_four_method_comparison_pipeline(
                 multifidelity_raw,
                 egerstedt_full_raw,
                 aerial_sensing_range=egerstedt_full_range,
+                measurement_model=baseline_measurements,
                 progress_callback=callback,
             ),
         )
@@ -179,6 +193,7 @@ def run_four_method_comparison_pipeline(
                 multifidelity_raw,
                 zhang_raw,
                 config_path=zhang_config_path,
+                measurement_model=baseline_measurements,
                 progress_callback=callback,
             ),
         )
@@ -234,6 +249,7 @@ def main() -> None:
         arguments.zhang_config,
         arguments.output_dir,
         egerstedt_full_range=arguments.egerstedt_full_range,
+        baseline_measurements=arguments.baseline_measurements,
         episodes=arguments.episodes,
         num_steps=arguments.num_steps,
         bootstrap_samples=arguments.bootstrap_samples,

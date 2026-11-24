@@ -23,6 +23,11 @@ from evaluation.comparison_io import (  # noqa: E402
     save_archive,
     scenario_fingerprint,
 )
+from evaluation.baseline_measurements import (  # noqa: E402
+    MEASUREMENT_MODELS,
+    NoisyFieldMeasurement,
+    settings_from_resolved_configs,
+)
 from evaluation.progress import TerminalProgress  # noqa: E402
 from evaluation.zhang import ZhangParameters, ZhangSimulation  # noqa: E402
 
@@ -39,6 +44,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--config", "-c", type=Path, default=DEFAULT_CONFIG)
     parser.add_argument("--output", "-o", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument(
+        "--measurement-model",
+        choices=MEASUREMENT_MODELS,
+        default="oracle",
+        help=(
+            "oracle: use the noise-free LOW/HIGH truth fields (legacy); "
+            "noisy: the same fields plus additive Gaussian noise with the "
+            "proposed method's per-fidelity variance, redrawn each sensing period"
+        ),
+    )
+    parser.add_argument(
         "--no-progress", action="store_true", help="disable terminal progress output"
     )
     return parser.parse_args()
@@ -49,9 +64,15 @@ def run_zhang_comparison(
     output_path: str | Path,
     *,
     config_path: str | Path = DEFAULT_CONFIG,
+    measurement_model: str = "oracle",
     progress_callback: Callable[[int, int, str], None] | None = None,
 ) -> Path:
     """Run the clocked Zhang mission while reusing every paired scenario input."""
+    if measurement_model not in MEASUREMENT_MODELS:
+        raise ValueError(
+            f"measurement_model must be one of {MEASUREMENT_MODELS}, "
+            f"got {measurement_model!r}"
+        )
     source_metadata, source = load_archive(
         scenario_path,
         expected_kind=MULTIFIDELITY_COMPARISON_RAW_ARCHIVE_KIND,
@@ -136,6 +157,12 @@ def run_zhang_comparison(
     parameters_base["aerial_sensing_range"] = (
         normalized_aerial_range if aerial_sensing_mode == "limited" else None
     )
+    noisy = measurement_model == "noisy"
+    measurement_settings = (
+        settings_from_resolved_configs(source_metadata["resolved_aerial_config"])
+        if noisy
+        else None
+    )
     total_steps = episode_count * step_count
     completed_steps = 0
     if progress_callback is not None:
@@ -161,6 +188,15 @@ def run_zhang_comparison(
             source["low_truth_field_grid"][episode], query_points
         )
         high_field = np.maximum(source["high_truth"][episode], 0.0)
+        measurement = None
+        true_low_field = np.maximum(low_field, 0.0)
+        true_high_field = high_field
+        if noisy:
+            measurement = NoisyFieldMeasurement(
+                measurement_settings, seed=int(source["seeds"][episode]), dt=dt
+            )
+            low_field = measurement.low(true_low_field, 0)
+            high_field = measurement.high(true_high_field, 0)
         simulation = ZhangSimulation(
             points=normalized_points,
             integration_weights=normalized_weights,
@@ -191,6 +227,9 @@ def run_zhang_comparison(
         prior_consensus_duration = 0.0
 
         for step in range(step_count):
+            if measurement is not None:
+                simulation.low_field = measurement.low(true_low_field, step)
+                simulation.high_field = measurement.high(true_high_field, step)
             started = perf_counter()
             result = simulation.step()
             total_duration = perf_counter() - started
@@ -274,7 +313,12 @@ def run_zhang_comparison(
             "physical_y_bounds": list(y_bounds),
             "isotropic_scale": scale,
         },
+        "measurement_model": measurement_model,
+        "measurement": (
+            None if measurement_settings is None else measurement_settings.as_metadata()
+        ),
         "algorithm_assumptions": {
+            "known_truth_fields": not noisy,
             "convex_obstacle_free_domain": True,
             "kinematics": "first-order point robots",
             "communication": "logical power-cell neighbors in one Python process",
@@ -430,6 +474,7 @@ def main() -> None:
             arguments.scenario,
             arguments.output,
             config_path=arguments.config,
+            measurement_model=arguments.measurement_model,
             progress_callback=None if progress is None else progress.update,
         )
     finally:

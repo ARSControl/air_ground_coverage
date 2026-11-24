@@ -57,6 +57,13 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _density_source(metadata: dict[str, object]) -> str:
+    """Describe the baseline's field access; archives without the key are legacy."""
+    if metadata.get("measurement_model", "oracle") == "noisy":
+        return "truth field with additive measurement noise"
+    return "oracle truth density"
+
+
 def evaluate_four_method_comparison(
     multifidelity_path: str | Path,
     egerstedt_lr_path: str | Path,
@@ -201,9 +208,12 @@ def evaluate_four_method_comparison(
         ],
         "information_regimes": {
             "multifidelity_lr": "limited aerial observations",
-            "egerstedt_lr": "limited aerial partition; oracle truth density",
-            "egerstedt_full": "full-domain aerial partition; oracle truth density",
-            "zhang_full": "complete LOW-field power cells",
+            "egerstedt_lr": "limited aerial partition; "
+            + _density_source(egerstedt_lr_metadata),
+            "egerstedt_full": "full-domain aerial partition; "
+            + _density_source(egerstedt_full_metadata),
+            "zhang_full": "complete LOW-field power cells; "
+            + _density_source(zhang_metadata),
         },
         "egerstedt_lr_aerial_sensing": egerstedt_lr_metadata["aerial_sensing"],
         "egerstedt_full_aerial_sensing": egerstedt_full_metadata["aerial_sensing"],

@@ -13,6 +13,11 @@ import numpy as np
 if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from evaluation.baseline_measurements import (  # noqa: E402
+    MEASUREMENT_MODELS,
+    NoisyFieldMeasurement,
+    settings_from_resolved_configs,
+)
 from evaluation.comparison_io import (  # noqa: E402
     EGERSTEDT_COMPARISON_RAW_ARCHIVE_KIND,
     MULTIFIDELITY_COMPARISON_RAW_ARCHIVE_KIND,
@@ -25,6 +30,7 @@ from evaluation.egerstedt import (  # noqa: E402
     coverage_cost,
     heterogeneous_step,
     lloyd_step,
+    normalize_density,
     voronoi_centroids,
 )
 from evaluation.progress import TerminalProgress  # noqa: E402
@@ -55,6 +61,16 @@ def parse_args() -> argparse.Namespace:
         help="override the controller's effective aerial range without changing the paired scenario",
     )
     parser.add_argument(
+        "--measurement-model",
+        choices=MEASUREMENT_MODELS,
+        default="oracle",
+        help=(
+            "oracle: controllers read the noise-free truth density (legacy); "
+            "noisy: the same truth field plus additive Gaussian noise with the "
+            "proposed method's per-fidelity variance, redrawn each sensing period"
+        ),
+    )
+    parser.add_argument(
         "--no-progress", action="store_true", help="disable terminal progress output"
     )
     return parser.parse_args()
@@ -65,9 +81,15 @@ def run_egerstedt_comparison(
     output_path: str | Path,
     *,
     aerial_sensing_range: float | None = None,
+    measurement_model: str = "oracle",
     progress_callback: Callable[[int, int, str], None] | None = None,
 ) -> Path:
     """Run the literature baseline without importing proposed-method code."""
+    if measurement_model not in MEASUREMENT_MODELS:
+        raise ValueError(
+            f"measurement_model must be one of {MEASUREMENT_MODELS}, "
+            f"got {measurement_model!r}"
+        )
     source_metadata, source = load_archive(
         scenario_path,
         expected_kind=MULTIFIDELITY_COMPARISON_RAW_ARCHIVE_KIND,
@@ -98,6 +120,12 @@ def run_egerstedt_comparison(
         if aerial_sensing_range is None
         else _positive_finite_float(aerial_sensing_range, "aerial_sensing_range")
     )
+    noisy = measurement_model == "noisy"
+    measurement_settings = (
+        settings_from_resolved_configs(source_metadata["resolved_aerial_config"])
+        if noisy
+        else None
+    )
     x_min = float(np.min(query_points[:, 0]))
     x_max = float(np.max(query_points[:, 0]))
     y_min = float(np.min(query_points[:, 1]))
@@ -118,6 +146,22 @@ def run_egerstedt_comparison(
             source["initial_aerial_states"][episode, :, :2], copy=True
         )
         density = truth_density[episode]
+        measurement = (
+            NoisyFieldMeasurement(measurement_settings, seed=int(seeds[episode]), dt=dt)
+            if noisy
+            else None
+        )
+        # Rudolph reads one density field; in noisy mode that same field (the
+        # normalized HIGH truth) is read with aerial (LOW) noise for the aerial
+        # allocation and with ground (HIGH) noise for the local Lloyd step.
+        measured_field = (
+            np.maximum(source["high_truth"][episode], 0.0)
+            * source["free_mask"][episode].astype(bool)
+            if noisy
+            else None
+        )
+        ground_density = density
+        allocation_density = density
         ground_history = [ground_position.copy()]
         aerial_history = [aerial_position.copy()]
         costs: list[float] = []
@@ -126,6 +170,13 @@ def run_egerstedt_comparison(
 
         for step in range(step_count):
             total_start = perf_counter()
+            if measurement is not None:
+                allocation_density = normalize_density(
+                    measurement.low(measured_field, step), cell_area
+                )
+                ground_density = normalize_density(
+                    measurement.high(measured_field, step), cell_area
+                )
             phase_start = perf_counter()
             aerial_labels, aerial_out_of_range, _ = assign_voronoi(
                 query_points,
@@ -157,7 +208,7 @@ def run_egerstedt_comparison(
             ground_centroids, _ = voronoi_centroids(
                 query_points,
                 ground_labels,
-                density,
+                ground_density,
                 ground_position,
                 cell_area,
                 out_of_range=ground_out_of_range,
@@ -169,7 +220,7 @@ def run_egerstedt_comparison(
                 aerial_centroids,
                 aerial_labels,
                 query_points,
-                density,
+                allocation_density,
                 ground_position.shape[0],
                 dt=dt,
                 aerial_oor=aerial_out_of_range,
@@ -217,8 +268,12 @@ def run_egerstedt_comparison(
         "num_steps": step_count,
         "dt": dt,
         "timing_fields": list(TIMING_FIELDS),
+        "measurement_model": measurement_model,
+        "measurement": (
+            None if measurement_settings is None else measurement_settings.as_metadata()
+        ),
         "algorithm_assumptions": {
-            "known_truth_density": True,
+            "known_truth_density": not noisy,
             "convex_obstacle_free_domain": True,
             "ground_footprint": "omnidirectional range-limited disk",
             "aerial_controller": "uniform-density range-limited Lloyd",
@@ -348,6 +403,7 @@ def main() -> None:
             arguments.scenario,
             arguments.output,
             aerial_sensing_range=arguments.aerial_sensing_range,
+            measurement_model=arguments.measurement_model,
             progress_callback=None if progress is None else progress.update,
         )
     finally:
