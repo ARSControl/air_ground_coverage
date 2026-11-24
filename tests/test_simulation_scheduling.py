@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+import pytest
 
 from src.core.observations import Fidelity, Observation
 from src.coupled_simulation import CoupledSimulation
@@ -354,3 +355,71 @@ def test_one_estimator_serves_multiple_robots_and_runs_deterministically() -> No
     np.testing.assert_array_equal(first[0], second[0])
     np.testing.assert_array_equal(first[1], second[1])
     assert first[2] == second[2]
+
+
+def test_default_retention_policy_is_newest_first_spatial_window() -> None:
+    settings = make_coordinator().estimator.settings
+    assert not settings.sample_filter.enabled
+    assert settings.total_retention is None
+    assert settings.low_retention.max_samples == 30
+    assert settings.high_retention.max_samples == 30
+
+
+def test_paper_epistemic_retention_config_matches_deployment_estimator() -> None:
+    aerial, ground = coordinator_config(0.4, 0.2, 0.5)
+    aerial["multifidelity"]["retention"] = {
+        "policy": "paper_epistemic",
+        "max_total_samples": 40,
+        "criterion": "high_information",
+        "on_full": "information",
+        "replacement_min_improvement": 1.0e-6,
+        "relative_error": 0.1,
+        "confidence_z": 2.0,
+    }
+    x_values = np.linspace(0.0, 10.0, 11)
+    grid_x, grid_y = np.meshgrid(x_values, x_values)
+    query = np.column_stack((grid_x.ravel(), grid_y.ravel()))
+    coordinator = build_multifidelity_coordinator(
+        aerial,
+        ground,
+        np.add.outer(np.linspace(0.0, 1.0, 11), np.ones(11)),
+        query,
+        grid_x.shape,
+        np.ones(query.shape[0]),
+    )
+    settings = coordinator.estimator.settings
+    assert settings.sample_filter.enabled
+    assert settings.sample_filter.criterion == "high_information"
+    assert settings.sample_filter.on_full == "information"
+    assert settings.sample_filter.replacement_min_improvement == 1.0e-6
+    assert settings.sample_filter.relative_error == 0.1
+    assert settings.sample_filter.confidence_z == 2.0
+    assert settings.total_retention == 40
+    # Shared budget: each fidelity may use all of it; no spatial thinning.
+    assert settings.low_retention.max_samples == 40
+    assert settings.high_retention.max_samples == 40
+    assert settings.low_retention.min_separation == 0.0
+    assert settings.high_retention.min_separation == 0.0
+    assert coordinator.estimator.filter_diagnostics["max_total_samples"] == 40
+
+
+def test_paper_epistemic_retention_rejects_mixed_budgets() -> None:
+    aerial, ground = coordinator_config(0.4, 0.2, 0.5)
+    aerial["multifidelity"]["retention"].update(
+        policy="paper_epistemic", max_total_samples=40
+    )
+    query = np.zeros((1, 2))
+    with pytest.raises(ValueError, match="shared budget"):
+        build_multifidelity_coordinator(
+            aerial, ground, np.ones((11, 11)), query, (1, 1), np.ones(1)
+        )
+
+
+def test_unknown_retention_policy_is_rejected() -> None:
+    aerial, ground = coordinator_config(0.4, 0.2, 0.5)
+    aerial["multifidelity"]["retention"]["policy"] = "oldest"
+    query = np.zeros((1, 2))
+    with pytest.raises(ValueError, match="retention policy"):
+        build_multifidelity_coordinator(
+            aerial, ground, np.ones((11, 11)), query, (1, 1), np.ones(1)
+        )

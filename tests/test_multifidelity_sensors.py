@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 
 from src.core.observations import Fidelity
+from src.core.obstacles import line_of_sight_is_clear
 from src.models.sensors import SimulatedScalarFieldSensor, build_fidelity_fields
 
 
@@ -120,9 +121,7 @@ def test_uniform_sector_sampling_is_area_uniform_and_not_fixed_to_rays() -> None
     relative_angles = np.arctan2(offsets[:, 1], offsets[:, 0]) - 0.25
     assert np.all(distances <= sample_range)
     assert np.all(np.abs(relative_angles) <= np.deg2rad(60.0))
-    normalized_mean_squared_radius = float(
-        np.mean((distances / sample_range) ** 2)
-    )
+    normalized_mean_squared_radius = float(np.mean((distances / sample_range) ** 2))
     assert normalized_mean_squared_radius == pytest.approx(0.5, abs=0.02)
     assert np.unique(np.round(relative_angles, decimals=6)).size > 4000
 
@@ -177,6 +176,107 @@ def test_sensor_does_not_advance_numpy_global_rng() -> None:
     sensor.collect(team, np.ones((21, 21)), 0.0)
     actual = np.random.random(5)
     np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("fidelity", (Fidelity.LOW, Fidelity.HIGH))
+def test_sensor_collects_only_free_line_of_sight_samples(fidelity: Fidelity) -> None:
+    occupancy = np.zeros((21, 21), dtype=np.int32)
+    occupancy[:, 10] = 1
+    center = np.array([5.0, 10.0])
+    team = FakeTeam([FakeAgent(0, center, 0.0)])
+    sensor = SimulatedScalarFieldSensor(
+        fidelity,
+        sample_count=100,
+        sample_range=9.0,
+        fov_degrees=360.0,
+        noise_variance=0.0,
+        rng=np.random.default_rng(310),
+        obstacle_map=occupancy,
+    )
+
+    observations = sensor.collect(team, np.ones((21, 21)), 0.0)
+
+    assert len(observations) == 100
+    for observation in observations:
+        x_position, y_position = observation.position
+        assert occupancy[int(round(y_position)), int(round(x_position))] == 0
+        assert line_of_sight_is_clear(occupancy, center, observation.position)
+        assert x_position < 9.5
+
+
+def test_sensor_returns_no_blocked_fallback_when_resampling_is_exhausted() -> None:
+    occupancy = np.zeros((9, 9), dtype=np.int32)
+    occupancy[:, 4] = 1
+    team = FakeTeam([FakeAgent(0, np.array([2.0, 4.0]), 0.0)])
+    sensor = SimulatedScalarFieldSensor(
+        Fidelity.HIGH,
+        sample_count=5,
+        sample_range=4.0,
+        fov_degrees=1.0,
+        noise_variance=0.0,
+        rng=np.random.default_rng(11),
+        max_resample_attempts=0,
+        obstacle_map=occupancy,
+    )
+
+    observations = sensor.collect(team, np.ones((9, 9)), 0.0)
+    assert 0 < len(observations) < sensor.sample_count
+    assert all(
+        line_of_sight_is_clear(occupancy, team.agents[0].position, item.position)
+        for item in observations
+    )
+
+
+def test_fully_blocked_observation_opportunity_returns_an_empty_batch() -> None:
+    occupancy = np.zeros((9, 9), dtype=np.int32)
+    occupancy[:, 4] = 1
+    team = FakeTeam([FakeAgent(0, np.array([2.0, 4.0]), 0.0)])
+    sensor = SimulatedScalarFieldSensor(
+        Fidelity.HIGH,
+        sample_count=1,
+        sample_range=4.0,
+        fov_degrees=1.0,
+        noise_variance=0.0,
+        rng=np.random.default_rng(0),
+        max_resample_attempts=0,
+        obstacle_map=occupancy,
+    )
+
+    assert sensor.collect(team, np.ones((9, 9)), 0.0) == ()
+
+
+def test_sensor_rejects_an_obstacle_map_with_the_wrong_shape() -> None:
+    sensor = SimulatedScalarFieldSensor(
+        Fidelity.LOW,
+        sample_count=1,
+        sample_range=1.0,
+        fov_degrees=360.0,
+        noise_variance=0.0,
+        rng=np.random.default_rng(1),
+        obstacle_map=np.zeros((4, 4)),
+    )
+    team = FakeTeam([FakeAgent(0, np.array([1.0, 1.0]), 0.0)])
+
+    with pytest.raises(ValueError, match="obstacle_map.*field shape"):
+        sensor.collect(team, np.ones((5, 5)), 0.0)
+
+
+def test_obstacle_free_map_preserves_the_original_deterministic_sensor_stream() -> None:
+    team = FakeTeam([FakeAgent(0, np.array([10.0, 10.0]), 0.2)])
+
+    def collect(obstacle_map):
+        sensor = SimulatedScalarFieldSensor(
+            Fidelity.LOW,
+            sample_count=20,
+            sample_range=4.0,
+            fov_degrees=270.0,
+            noise_variance=0.04,
+            rng=np.random.default_rng(712),
+            obstacle_map=obstacle_map,
+        )
+        return sensor.collect(team, np.ones((21, 21)), 1.0)
+
+    assert collect(None) == collect(np.zeros((21, 21), dtype=np.int32))
 
 
 def test_invalid_sensor_configuration_and_field_are_rejected() -> None:

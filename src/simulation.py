@@ -29,6 +29,7 @@ from .core.multifidelity_gp import (
     RBFKernel,
 )
 from .core.observations import Fidelity, RetentionConfig
+from .core.epistemic_sample_filter import EpistemicFilterSettings
 from .models.sensors import (
     FidelityFields,
     SimulatedScalarFieldSensor,
@@ -481,6 +482,65 @@ class MultifidelitySimulationCoordinator:
         )
 
 
+def _retention_settings(params: Any) -> dict[str, Any]:
+    """Map ``multifidelity.retention`` to estimator retention settings.
+
+    ``policy: newest`` (default) keeps, per fidelity, the newest samples that
+    respect a minimum same-fidelity separation up to a per-fidelity cap.
+    ``policy: paper_epistemic`` mirrors the deployment estimator: an
+    information-based admission filter under one shared sample budget, with
+    no spatial thinning.
+    """
+    policy = str(_get(params, "multifidelity.retention.policy", "newest"))
+    if policy not in {"newest", "paper_epistemic"}:
+        raise ValueError(f"unknown retention policy: {policy!r}")
+    if policy == "newest":
+        return dict(
+            low_retention=RetentionConfig(
+                max_samples=int(
+                    _get(params, "multifidelity.retention.max_low_samples", 250)
+                ),
+                min_separation=float(
+                    _get(params, "multifidelity.retention.min_low_separation", 0.25)
+                ),
+            ),
+            high_retention=RetentionConfig(
+                max_samples=int(
+                    _get(params, "multifidelity.retention.max_high_samples", 250)
+                ),
+                min_separation=float(
+                    _get(params, "multifidelity.retention.min_high_separation", 0.1)
+                ),
+            ),
+        )
+    for key in ("max_low_samples", "max_high_samples"):
+        if _get(params, f"multifidelity.retention.{key}", None) is not None:
+            raise ValueError(
+                "paper_epistemic retention uses one shared budget "
+                "(max_total_samples), not per-fidelity budgets"
+            )
+    total = int(_get(params, "multifidelity.retention.max_total_samples", 1000))
+
+    def value(key: str, default: Any) -> Any:
+        return _get(params, f"multifidelity.retention.{key}", default)
+
+    return dict(
+        low_retention=RetentionConfig(max_samples=total, min_separation=0.0),
+        high_retention=RetentionConfig(max_samples=total, min_separation=0.0),
+        total_retention=total,
+        sample_filter=EpistemicFilterSettings(
+            enabled=True,
+            relative_error=float(value("relative_error", 0.05)),
+            confidence_z=float(value("confidence_z", 1.96)),
+            criterion=str(value("criterion", "high_information")),
+            on_full=str(value("on_full", "reject")),
+            replacement_min_improvement=float(
+                value("replacement_min_improvement", 1.0e-8)
+            ),
+        ),
+    )
+
+
 def build_multifidelity_coordinator(
     params: Any,
     ground_params: Any,
@@ -557,22 +617,7 @@ def build_multifidelity_coordinator(
         )
     settings = EstimatorSettings(
         gp=gp,
-        low_retention=RetentionConfig(
-            max_samples=int(
-                _get(params, "multifidelity.retention.max_low_samples", 250)
-            ),
-            min_separation=float(
-                _get(params, "multifidelity.retention.min_low_separation", 0.25)
-            ),
-        ),
-        high_retention=RetentionConfig(
-            max_samples=int(
-                _get(params, "multifidelity.retention.max_high_samples", 250)
-            ),
-            min_separation=float(
-                _get(params, "multifidelity.retention.min_high_separation", 0.1)
-            ),
-        ),
+        **_retention_settings(params),
         query_points=query_array,
         query_shape=query_shape,
         integration_weights=integration_weights,

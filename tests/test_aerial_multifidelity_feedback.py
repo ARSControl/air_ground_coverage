@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from src.core.base import HEDACParams, MapLoader
+from src.core.decentralized_hedac import DecentralizedHEDACAlgorithm
 from src.core.hedac import HEDACAlgorithm
 from src.core.observations import Fidelity, Observation
 from src.models.agents import AgentTeam, DubinsAgent
@@ -194,12 +195,15 @@ def test_high_observation_changes_posterior_and_cached_aerial_target() -> None:
     assert target_before.sum() == pytest.approx(1.0)
     assert target_after.sum() == pytest.approx(1.0)
     assert not target_before.flags.writeable
-    assert coordinator.aerial_target(
-        np.arange(9, dtype=float),
-        np.arange(9, dtype=float),
-        np.ones((9, 9)),
-        np.ones((9, 9), dtype=bool),
-    ) is target_after
+    assert (
+        coordinator.aerial_target(
+            np.arange(9, dtype=float),
+            np.arange(9, dtype=float),
+            np.ones((9, 9)),
+            np.ones((9, 9), dtype=bool),
+        )
+        is target_after
+    )
 
 
 def test_changed_multifidelity_target_changes_real_hedac_trajectory() -> None:
@@ -224,6 +228,65 @@ def test_changed_multifidelity_target_changes_real_hedac_trajectory() -> None:
     trajectory_before = team_before.get_histories()[0]
     trajectory_after = team_after.get_histories()[0]
     assert np.linalg.norm(trajectory_after - trajectory_before) > 1.0e-4
-    assert np.linalg.norm(
-        hedac_after.heat_field - hedac_before.heat_field
-    ) > 1.0e-4
+    assert np.linalg.norm(hedac_after.heat_field - hedac_before.heat_field) > 1.0e-4
+
+
+def test_ground_observation_changes_decentralized_aerial_trajectory() -> None:
+    _, before, after, target_before, target_after = _feedback_case()
+    params = HEDACParams.from_dict(
+        {
+            **_aerial_config(),
+            "multi_agent": {"sensing_range": 3.0},
+            "ergodic_control": {"neighbor_weighting": "hard"},
+        }
+    )
+
+    def build(target: np.ndarray):
+        agent = DubinsAgent(
+            x0=np.array([5.5, 3.5]),
+            theta0=np.pi / 2.0,
+            forward_speed=0.75,
+            max_bank_angle=45.0,
+            dt=0.1,
+            agent_id=0,
+            observations_range=2,
+            observations_count=1,
+        )
+        return (
+            DecentralizedHEDACAlgorithm(
+                params, MapLoader(size=(9, 9), resolution=1.0), target_before
+            ),
+            AgentTeam([agent]),
+            target,
+        )
+
+    controller_before, team_before, selected_before = build(target_before)
+    controller_after, team_after, selected_after = build(target_after)
+    for step_num in range(8):
+        controller_before.step(
+            team_before,
+            step_num,
+            external_goal_density=selected_before,
+            update_legacy_gp=False,
+        )
+        controller_after.step(
+            team_after,
+            step_num,
+            external_goal_density=selected_after,
+            update_legacy_gp=False,
+        )
+
+    assert after.high_sample_count == 1
+    assert np.linalg.norm(after.high_mean - before.high_mean) > 1.0
+    assert np.linalg.norm(target_after - target_before) > 0.005
+    assert (
+        np.linalg.norm(team_after.get_histories()[0] - team_before.get_histories()[0])
+        > 1.0e-4
+    )
+    assert (
+        np.linalg.norm(
+            controller_after.local_heat_fields[0]
+            - controller_before.local_heat_fields[0]
+        )
+        > 1.0e-4
+    )

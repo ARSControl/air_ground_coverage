@@ -38,9 +38,9 @@ DEFAULT_FIGURE_HEIGHT = 3.0
 DEFAULT_DPI = 300
 LABELS = {
     "multifidelity_lr": "Proposed",
-    "egerstedt_lr": "Rudolph [17]-LR",
-    "egerstedt_full": "Rudolph [17]",
-    "zhang_full": "Zhang [18]",
+    "egerstedt_lr": "Rudolph [18]-LR",
+    "egerstedt_full": "Rudolph [18]",
+    "zhang_full": "Zhang [19]",
 }
 COLORS = {
     "multifidelity_lr": "#0072B2",
@@ -49,7 +49,7 @@ COLORS = {
     "zhang_full": "#009E73",
 }
 LINESTYLES = {
-    "multifidelity_lr": "-",
+    "multifidelity_lr": "--",
     "egerstedt_lr": "--",
     "egerstedt_full": "-",
     "zhang_full": "-",

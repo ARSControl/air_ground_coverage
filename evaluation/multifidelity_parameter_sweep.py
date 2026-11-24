@@ -42,9 +42,12 @@ SUPPORTED_FACTORS = (
     "team_composition",
     "duration",
     "obstacle_density",
-    "sensing_range",
+    "aerial_range",
+    "ground_range",
+    "ground_fov",
     "measurement_noise",
 )
+SENSOR_FACTORS = ("aerial_range", "ground_range", "ground_fov")
 METRICS = (
     ("final_nrmse", "Final NRMSE", "lower"),
     ("final_kl", "Final KL divergence", "lower"),
@@ -308,7 +311,7 @@ def plot_parameter_factor(
     labels: list[str] = []
     loaded: list[dict[str, np.ndarray]] = []
     for condition in conditions:
-        labels.append(str(condition["label"]))
+        labels.append(parameter_display_label(condition))
         _, values = load_archive(
             Path(root) / condition["evaluated_archive"], expected_kind=EVALUATED_KIND
         )
@@ -394,7 +397,7 @@ def plot_parameter_metric_overview(
         labels: list[str] = []
         for index, (condition, values) in enumerate(entries):
             samples = values[metric]
-            labels.append(str(condition["label"]))
+            labels.append(parameter_display_label(condition))
             axis.scatter(
                 np.full(samples.size, index),
                 samples,
@@ -416,7 +419,7 @@ def plot_parameter_metric_overview(
                 linewidth=1.8,
                 zorder=3,
             )
-        axis.set_title(factor.replace("_", " ").title())
+        axis.set_title(factor.replace("_", " ").title().replace("Fov", "FOV"))
         axis.set_xticks(range(len(labels)), labels, rotation=20, ha="right")
         axis.grid(True, axis="y", alpha=0.25)
     for axis in axes.ravel()[len(grouped) :]:
@@ -432,13 +435,117 @@ def plot_parameter_metric_overview(
 
 
 def plot_parameter_metric_effects(
+    conditions: list[dict[str, Any]], root: str | Path, output_path: str | Path,
+    *, metric: str = "final_kl", bootstrap_samples: int = 2000,
+) -> Path:
+    """Plot paired changes from each factor's reference condition."""
+    count = sum(not _is_reference(condition) for condition in conditions)
+    figure, axis = plt.subplots(
+        figsize=(10.5, max(5.0, 0.42 * count + 1.8)), constrained_layout=True
+    )
+    try:
+        _draw_parameter_metric_effects(
+            conditions, root, axis, metric=metric, bootstrap_samples=bootstrap_samples
+        )
+        destination = Path(output_path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        figure.savefig(destination, dpi=180, facecolor="white", bbox_inches="tight")
+    finally:
+        plt.close(figure)
+    return destination
+
+
+def plot_parameter_joint_effects(
+    conditions: list[dict[str, Any]], root: str | Path, output_path: str | Path,
+    *, bootstrap_samples: int = 2000, horizontal: bool = False,
+    exclude: tuple[str, ...] | list[str] = (),
+) -> Path:
+    """Compare two raw-unit paired effects on shared parameter-condition rows.
+
+    ``exclude`` lists ``"factor:label"`` non-reference conditions to omit from the
+    figure only; archives and other plots are unaffected.
+    """
+    conditions = _filter_excluded_conditions(conditions, exclude)
+    count = sum(not _is_reference(condition) for condition in conditions)
+    if not count:
+        raise ValueError("no non-reference parameter-sweep conditions were supplied")
+    figure, axis = plt.subplots(
+        figsize=(3.5, 2.8) if horizontal else (3.5, max(4.0, 0.30 * count + 0.9)),
+        constrained_layout=True,
+    )
+    metrics = (
+        ("final_coverage", "higher", "#009E73"),
+        ("final_kl", "lower", "#D55E00"),
+    )
+    try:
+        for offset, (metric, direction, color) in zip((-0.13, 0.13), metrics, strict=True):
+            _draw_parameter_metric_effects(
+                conditions, root, axis, metric=metric, bootstrap_samples=bootstrap_samples,
+                color=color, offset=offset, transpose=horizontal,
+                label={"final_coverage": "Coverage ↑", "final_kl": "KL ↓"}[metric],
+            )
+        if not horizontal:
+            axis.set_ylim(count - 0.5, -0.5)
+        short_factors = {"environment_size": "Size", "team_composition": "Team",
+                         "duration": "Time", "obstacle_density": "Obstacles",
+                         "measurement_noise": "Noise"}
+        labels = []
+        for condition in conditions:
+            if _is_reference(condition):
+                continue
+            if condition["factor"] in SENSOR_FACTORS:
+                labels.append(parameter_display_label(condition))
+                continue
+            level = str(condition["label"])
+            for prefix in ("small_", "large_", "short_", "long_"):
+                level = level.removeprefix(prefix)
+            level = level.replace("full_environment", "full").replace("obstacle_free", "0")
+            level = level.replace("dense_", "").replace("_", "/").replace("x", "×")
+            labels.append(f"{short_factors.get(condition['factor'], condition['factor'])}: {level}")
+        if horizontal:
+            axis.set_xticks(np.arange(count), labels, rotation=90, fontsize=8)
+            axis.set_xlim(-0.6, count - 0.4)
+            axis.tick_params(axis="y", labelsize=9)
+            axis.set_ylabel("Paired change", fontsize=10)
+            axis.set_xlabel("")
+            axis.grid(False, axis="x")
+            axis.grid(True, axis="y", alpha=0.25)
+        else:
+            axis.set_yticklabels(labels, fontsize=9)
+            axis.tick_params(axis="x", labelsize=9)
+            axis.xaxis.set_major_locator(matplotlib.ticker.MaxNLocator(nbins=4))
+            axis.set_xlabel("Paired change from reference", fontsize=10)
+        axis.set_title("")
+        for container in axis.containers:
+            container.lines[0].set_markersize(4)
+            for cap in container.lines[1]:
+                cap.set_markersize(4)
+            for bars in container.lines[2]:
+                bars.set_linewidth(1.2)
+        axis.legend(loc="lower center", bbox_to_anchor=(0.42, 1.01), ncol=2,
+                    fontsize=8, frameon=False, columnspacing=0.7, handletextpad=0.3,
+                    handlelength=1)
+        destination = Path(output_path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with matplotlib.rc_context({"pdf.fonttype": 42, "ps.fonttype": 42}):
+            figure.savefig(destination, dpi=600, facecolor="white")
+    finally:
+        plt.close(figure)
+    return destination
+
+
+def _draw_parameter_metric_effects(
     conditions: list[dict[str, Any]],
     root: str | Path,
-    output_path: str | Path,
+    axis: Any,
     *,
     metric: str = "final_kl",
     bootstrap_samples: int = 2000,
-) -> Path:
+    color: str = "#0072B2",
+    offset: float = 0.0,
+    label: str | None = None,
+    transpose: bool = False,
+) -> None:
     """Plot paired changes from each factor's reference condition."""
     if bootstrap_samples < 1:
         raise ValueError("bootstrap_samples must be positive")
@@ -471,35 +578,33 @@ def plot_parameter_metric_effects(
             mean, low, high = _bootstrap_mean_interval(
                 samples, rng, bootstrap_samples
             )
-            labels.append(f"{factor.replace('_', ' ')}: {condition['label']}")
+            display = parameter_display_label(condition)
+            labels.append(
+                display if factor in SENSOR_FACTORS
+                else f"{factor.replace('_', ' ')}: {display}"
+            )
             means.append(mean)
             lower.append(low)
             upper.append(high)
     y = np.arange(len(labels), dtype=float)
     means_array = np.asarray(means)
-    figure_height = max(5.0, 0.42 * len(labels) + 1.8)
-    figure, axis = plt.subplots(figsize=(10.5, figure_height), constrained_layout=True)
     axis.errorbar(
-        means_array,
-        y,
-        xerr=np.vstack((means_array - lower, np.asarray(upper) - means_array)),
-        color="#0072B2",
+        y + offset if transpose else means_array,
+        means_array if transpose else y + offset,
+        label=label,
+        **{("yerr" if transpose else "xerr"): np.vstack((means_array - lower, np.asarray(upper) - means_array))},
+        color=color,
         marker="o",
         linestyle="none",
         capsize=4,
     )
-    axis.axvline(0.0, color="#333333", linestyle="--", linewidth=1.0)
-    axis.set_yticks(y, labels)
-    axis.invert_yaxis()
+    (axis.axhline if transpose else axis.axvline)(0.0, color="#333333", linestyle="--", linewidth=1.0)
+    if not transpose:
+        axis.set_yticks(y, labels)
+        axis.invert_yaxis()
     axis.set_xlabel(f"Paired change from factor reference in {_metric_title(metric)}")
     axis.set_title("Proposed MFGP parameter effects (negative is lower)")
     axis.grid(True, axis="x", alpha=0.25)
-    destination = Path(output_path)
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    figure.savefig(destination, dpi=180, facecolor="white", bbox_inches="tight")
-    plt.close(figure)
-    return destination
-
 
 def _group_metric_conditions(
     conditions: list[dict[str, Any]], root: str | Path, metric: str
@@ -519,6 +624,241 @@ def _group_metric_conditions(
             values["seeds"] = np.asarray(values["seeds"])[finite]
         grouped.setdefault(str(condition["factor"]), []).append((condition, values))
     return grouped
+
+
+def parameter_display_label(condition: dict[str, Any]) -> str:
+    """Return the axis label; sensing factors show the actual parameter value."""
+    value = condition.get("resolved_value") or {}
+    factor = condition.get("factor")
+    if factor == "aerial_range" and "aerial_range" in value:
+        if value.get("covers_full_environment") is True:
+            return r"$R_a=\mathrm{full}$"
+        return rf"$R_a={float(value['aerial_range']):.3g}$"
+    if factor == "ground_range" and "ground_range" in value:
+        return rf"$R_g={float(value['ground_range']):.3g}$"
+    if factor == "ground_fov" and "ground_fov_degrees" in value:
+        return rf"$\alpha_g={float(value['ground_fov_degrees']):.3g}^\circ$"
+    return str(condition["label"])
+
+
+
+_GROUP_LABELS = {
+    "environment_size": "Size",
+    "team_composition": "Team",
+    "duration": "Time",
+    "obstacle_density": "Obst.",
+    "aerial_range": r"$R_a$",
+    "ground_range": r"$R_g$",
+    "ground_fov": r"$\alpha_g$",
+    "measurement_noise": "Noise",
+}
+
+
+def parameter_group_label(factor: str) -> str:
+    """Short symbolic name of a factor, shown once under its group of levels."""
+    return _GROUP_LABELS.get(factor, factor.replace("_", " "))
+
+
+def parameter_level_label(condition: dict[str, Any]) -> str:
+    """Level label without the factor prefix; the group label carries the factor."""
+    factor = condition.get("factor")
+    value = condition.get("resolved_value") or {}
+    if factor == "environment_size" and "size" in value:
+        width, height = value["size"]
+        return f"{width:g}×{height:g}"
+    if factor == "team_composition" and "aerial" in value:
+        return f"A{value['aerial']}/G{value['ground']}"
+    if factor == "duration" and "duration_seconds" in value:
+        return f"{float(value['duration_seconds']):g} s"
+    if factor == "obstacle_density" and "count" in value:
+        return f"{value['count']}"
+    if factor == "aerial_range" and "aerial_range" in value:
+        if value.get("covers_full_environment") is True:
+            return "full"
+        return f"{float(value['aerial_range']):.3g}"
+    if factor == "ground_range" and "ground_range" in value:
+        return f"{float(value['ground_range']):.3g}"
+    if factor == "ground_fov" and "ground_fov_degrees" in value:
+        return rf"{float(value['ground_fov_degrees']):.3g}$^\circ$"
+    return str(condition["label"]).replace("_", "/")
+
+
+def paired_effect_rows(
+    conditions: list[dict[str, Any]],
+    root: str | Path,
+    metric: str,
+    *,
+    bootstrap_samples: int = 2000,
+) -> list[dict[str, Any]]:
+    """Paired change from each factor's reference with a bootstrap 95% interval."""
+    if bootstrap_samples < 1:
+        raise ValueError("bootstrap_samples must be positive")
+    grouped = _group_metric_conditions(conditions, root, metric)
+    rng = np.random.default_rng(20261021)
+    rows: list[dict[str, Any]] = []
+    for factor, entries in grouped.items():
+        references = [entry for entry in entries if _is_reference(entry[0])]
+        if len(references) != 1:
+            raise ValueError(f"factor {factor!r} must have exactly one reference")
+        reference_condition, reference_values = references[0]
+        reference_by_seed = dict(
+            zip(reference_values["seeds"].tolist(), reference_values[metric], strict=True)
+        )
+        for condition, values in entries:
+            if condition is reference_condition:
+                continue
+            paired = [
+                float(value - reference_by_seed[seed.item()])
+                for seed, value in zip(values["seeds"], values[metric], strict=True)
+                if seed.item() in reference_by_seed
+            ]
+            if not paired:
+                raise ValueError(
+                    f"condition {condition['label']!r} has no seeds paired with its reference"
+                )
+            mean, low, high = _bootstrap_mean_interval(
+                np.asarray(paired, dtype=float), rng, bootstrap_samples
+            )
+            rows.append(
+                {
+                    "factor": factor,
+                    "condition": condition,
+                    "mean": mean,
+                    "low": low,
+                    "high": high,
+                    "excludes_zero": bool(low > 0.0 or high < 0.0),
+                }
+            )
+    return rows
+
+
+def plot_parameter_grouped_effects(
+    conditions: list[dict[str, Any]],
+    root: str | Path,
+    output_path: str | Path,
+    *,
+    bootstrap_samples: int = 2000,
+    exclude: tuple[str, ...] | list[str] = (),
+    wide: bool = False,
+    label_scale: float = 1.0,
+) -> Path:
+    """Two stacked panels (coverage, KL) over factor-grouped levels.
+
+    Markers show the paired change from each factor's reference with a 95%
+    paired-bootstrap interval.  ``wide`` produces a double-column-width figure.
+    ``label_scale`` multiplies every font size; the figure grows downwards and
+    leftwards so the data panels keep their size.
+    """
+    if not np.isfinite(label_scale) or label_scale <= 0.0:
+        raise ValueError("label_scale must be positive and finite")
+    conditions = _filter_excluded_conditions(conditions, exclude)
+    metrics = (
+        ("final_coverage", r"$\Delta\mathcal{E}$ ↑", "#009E73"),
+        ("final_kl", r"$\Delta$ KL ↓", "#D55E00"),
+    )
+    effects = {
+        metric: paired_effect_rows(
+            conditions, root, metric, bootstrap_samples=bootstrap_samples
+        )
+        for metric, _, _ in metrics
+    }
+    rows = effects[metrics[0][0]]
+    if not rows:
+        raise ValueError("no non-reference parameter-sweep conditions were supplied")
+    gap = 0.7
+    positions: list[float] = []
+    group_spans: list[tuple[str, float, float]] = []
+    cursor = 0.0
+    previous_factor = None
+    for row in rows:
+        if previous_factor is not None and row["factor"] != previous_factor:
+            cursor += gap
+        if row["factor"] != previous_factor:
+            group_spans.append([row["factor"], cursor, cursor])
+        positions.append(cursor)
+        group_spans[-1][2] = cursor
+        previous_factor = row["factor"]
+        cursor += 1.0
+    width, base_height = (7.0, 2.7) if wide else (3.5, 3.3)
+    base_bottom = 0.27 if wide else 0.215
+    base_left = 0.13 if wide else 0.17
+    # Group names sit below the rotated level labels, whose length grows
+    # with the font; the margin is the offset plus the group-label height.
+    group_offset = 38.0 + 14.0 * (label_scale - 1.0)
+    bottom_inches = max(
+        base_bottom * base_height,
+        (group_offset + 7.0 * label_scale + 7.5) / 72.0,
+    )
+    panel_inches = (1.0 - 0.015 - base_bottom) * base_height
+    height = panel_inches + bottom_inches + 0.015 * base_height
+    figure, axes = plt.subplots(
+        2, 1, sharex=True, figsize=(width, height), gridspec_kw={"hspace": 0.08}
+    )
+    figure.subplots_adjust(
+        left=min(0.4, base_left * label_scale), right=0.995,
+        top=1.0 - 0.015 * base_height / height,
+        bottom=bottom_inches / height,
+    )
+    try:
+        for axis, (metric, ylabel, color) in zip(axes, metrics):
+            for index, (row, x) in enumerate(zip(effects[metric], positions)):
+                axis.errorbar(
+                    x, row["mean"],
+                    yerr=[[row["mean"] - row["low"]], [row["high"] - row["mean"]]],
+                    color=color, marker="o", markersize=4 * min(label_scale, 1.25),
+                    linewidth=1.2, capsize=2.5 * min(label_scale, 1.25),
+                    zorder=3,
+                )
+            axis.axhline(0.0, color="#333333", linestyle="--", linewidth=0.8, zorder=1)
+            axis.set_ylabel(ylabel, fontsize=8 * label_scale)
+            axis.tick_params(axis="y", labelsize=7 * label_scale)
+            axis.grid(True, axis="y", alpha=0.25)
+            for index, (_, first, last) in enumerate(group_spans):
+                if index % 2 == 0:
+                    axis.axvspan(first - 0.5, last + 0.5, color="#000000", alpha=0.05, zorder=0)
+        axes[0].tick_params(axis="x", length=0)
+        bottom = axes[1]
+        bottom.set_xticks(positions)
+        bottom.set_xticklabels(
+            [parameter_level_label(row["condition"]) for row in effects[metrics[0][0]]],
+            rotation=90, fontsize=6.5 * label_scale,
+        )
+        bottom.set_xlim(positions[0] - 0.6, positions[-1] + 0.6)
+        for factor, first, last in group_spans:
+            bottom.annotate(
+                parameter_group_label(factor),
+                xy=((first + last) / 2.0, 0.0),
+                xycoords=("data", "axes fraction"),
+                xytext=(0, -group_offset),
+                textcoords="offset points",
+                ha="center", va="top", fontsize=7 * label_scale, annotation_clip=False,
+            )
+        destination = Path(output_path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        with matplotlib.rc_context({"pdf.fonttype": 42, "ps.fonttype": 42}):
+            figure.savefig(destination, dpi=600, facecolor="white")
+    finally:
+        plt.close(figure)
+    return destination
+
+
+def _filter_excluded_conditions(
+    conditions: list[dict[str, Any]], exclude: tuple[str, ...] | list[str]
+) -> list[dict[str, Any]]:
+    """Drop named non-reference conditions; fail loudly on unknown or reference."""
+    if not exclude:
+        return conditions
+    by_key = {f"{item['factor']}:{item['label']}": item for item in conditions}
+    for key in exclude:
+        if key not in by_key:
+            raise ValueError(f"no such condition to exclude: {key!r}")
+        if _is_reference(by_key[key]):
+            raise ValueError(f"cannot exclude reference condition {key!r}")
+    dropped = set(exclude)
+    return [
+        item for item in conditions
+        if f"{item['factor']}:{item['label']}" not in dropped
+    ]
 
 
 def _is_reference(condition: dict[str, Any]) -> bool:
@@ -623,22 +963,26 @@ def _apply_level(
             "radius": radius,
             "nominal_area_fraction": occupied_fraction,
         }
-    if factor == "sensing_range":
+    if factor == "aerial_range":
         if level.get("full_environment") is True:
             size = document["map"]["size"]
-            aerial = ground = float(math.hypot(size[0], size[1]))
+            aerial = float(math.hypot(size[0], size[1]))
             full = True
         else:
             aerial = _positive_float(level.get("aerial"), "aerial")
-            ground = _positive_float(level.get("ground"), "ground")
             full = False
         _set(document, "aerial.sensor.fov_depth", aerial)
+        return {"aerial_range": aerial, "covers_full_environment": full}
+    if factor == "ground_range":
+        ground = _positive_float(level.get("ground"), "ground")
         _set(document, "ground.sensor.fov_depth", ground)
-        return {
-            "aerial": aerial,
-            "ground": ground,
-            "covers_full_environment": full,
-        }
+        return {"ground_range": ground}
+    if factor == "ground_fov":
+        degrees = _positive_float(level.get("degrees"), "degrees")
+        if degrees > 360.0:
+            raise ValueError("ground field of view must not exceed 360 degrees")
+        _set(document, "ground.sensor.fov_degrees", degrees)
+        return {"ground_fov_degrees": degrees}
     if factor == "measurement_noise":
         low = _nonnegative_float(level.get("low_variance"), "low_variance")
         high = _nonnegative_float(level.get("high_variance"), "high_variance")

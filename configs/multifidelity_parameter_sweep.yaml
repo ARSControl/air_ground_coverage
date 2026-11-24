@@ -22,10 +22,20 @@ parameter_sweep:
       - {label: obstacle_free, count: 0, radius: 1.0}
       - {label: reference_5, reference: true, count: 5, radius: 1.0}
       - {label: dense_15, count: 15, radius: 1.0}
-    sensing_range:
-      - {label: short, aerial: 5.0, ground: 2.5}
-      - {label: reference, reference: true, aerial: 10.0, ground: 5.0}
-      - {label: full_environment, full_environment: true}
+    # Range and FOV factors are decoupled: each level changes exactly one sensor
+    # parameter and every other parameter stays at its reference value.
+    aerial_range:
+      - {label: Ra_5, aerial: 5.0}
+      - {label: Ra_10, reference: true, aerial: 10.0}
+      - {label: Ra_full, full_environment: true}
+    ground_range:
+      - {label: Rg_2p5, ground: 2.5}
+      - {label: Rg_5, reference: true, ground: 5.0}
+      - {label: Rg_10, ground: 10.0}
+    ground_fov:
+      - {label: fov_90, reference: true, degrees: 90.0}
+      - {label: fov_180, degrees: 180.0}
+      - {label: fov_360, degrees: 360.0}
     measurement_noise:
       - {label: low, low_variance: 0.01, high_variance: 0.00025}
       - {label: reference, reference: true, low_variance: 0.04, high_variance: 0.001}

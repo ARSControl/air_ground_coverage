@@ -59,6 +59,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--episode", type=int, default=0)
     parser.add_argument("--output", "-o", type=Path, default=None)
+    parser.add_argument("--duration", type=float, default=None,
+                        help="truncate trajectories to this mission time [s]")
+    parser.add_argument("--proposed-dir", type=Path, default=None,
+                        help="directory holding multifidelity/raw.npz if not in input-dir")
+    parser.add_argument("--no-aerial-footprints", action="store_true",
+                        help="omit the dashed final limited aerial sensing circles")
     style = parser.add_argument_group("paper figure style")
     style.add_argument("--figure-width", type=float, default=DEFAULT_FIGURE_WIDTH)
     style.add_argument("--figure-height", type=float, default=DEFAULT_FIGURE_HEIGHT)
@@ -84,13 +90,24 @@ def plot_four_method_trajectories(
     axis_label_font_size: float = DEFAULT_AXIS_LABEL_FONT_SIZE,
     tick_label_font_size: float = DEFAULT_TICK_LABEL_FONT_SIZE,
     dpi: int = DEFAULT_DPI,
+    duration: float | None = None,
+    proposed_directory: str | Path | None = None,
+    show_aerial_footprints: bool = True,
 ) -> Path:
-    """Render a common-truth 2x2 trajectory diagnostic for one episode."""
+    """Render a common-truth 2x2 trajectory diagnostic for one episode.
+
+    ``duration`` truncates every trajectory (and the final footprints) to
+    ``t <= duration``; ``proposed_directory`` (default ``input_directory``)
+    supplies ``multifidelity/raw.npz`` when it is stored elsewhere.
+    """
     if isinstance(episode, bool) or not isinstance(episode, int) or episode < 0:
         raise ValueError("episode must be a nonnegative integer")
     if isinstance(dpi, bool) or not isinstance(dpi, int) or dpi < 72:
         raise ValueError("dpi must be an integer of at least 72")
+    if duration is not None and not (np.isfinite(duration) and duration > 0.0):
+        raise ValueError("duration must be positive and finite or None")
     root = Path(input_directory)
+    proposed_root = root if proposed_directory is None else Path(proposed_directory)
     raw_metadata: list[dict[str, object]] = []
     raw: list[dict[str, np.ndarray]] = []
     for relative, kind in (
@@ -99,7 +116,8 @@ def plot_four_method_trajectories(
         ("egerstedt_full/raw.npz", EGERSTEDT_COMPARISON_RAW_ARCHIVE_KIND),
         ("zhang/raw.npz", ZHANG_COMPARISON_RAW_ARCHIVE_KIND),
     ):
-        metadata, values = load_archive(root / relative, expected_kind=kind)
+        base = proposed_root if relative.startswith("multifidelity") else root
+        metadata, values = load_archive(base / relative, expected_kind=kind)
         raw_metadata.append(metadata)
         raw.append(values)
     _validate(raw_metadata, raw, episode)
@@ -121,6 +139,13 @@ def plot_four_method_trajectories(
         raw[2]["ground_positions"][episode],
         raw[3]["ground_positions"][episode],
     )
+    if duration is not None:
+        times = np.asarray(raw[0]["state_times"], dtype=float)
+        if duration > times[-1] + 1e-9:
+            raise ValueError("duration exceeds the archived mission time")
+        keep = int(np.searchsorted(times, duration + 1e-9, side="right"))
+        aerial = tuple(item[:keep] for item in aerial)
+        ground = tuple(item[:keep] for item in ground)
     aerial_ranges = (
         _scalar(raw[0]["aerial_sensing_range"]),
         _scalar(raw[1]["effective_aerial_sensing_range"]),
@@ -129,9 +154,9 @@ def plot_four_method_trajectories(
     )
     titles = (
         "Proposed",
-        "Rudolph [17] - LR",
-        "Rudolph [17]",
-        "Zhang [18]",
+        "Rudolph [18] - LR",
+        "Rudolph [18]",
+        "Zhang [19]",
     )
     figure, axes = plt.subplots(
         2,
@@ -150,7 +175,7 @@ def plot_four_method_trajectories(
             aspect="equal",
         )
         _plot_team(axis, aerial[index], ground[index])
-        if np.isfinite(aerial_ranges[index]) and aerial_ranges[index] < max(
+        if show_aerial_footprints and np.isfinite(aerial_ranges[index]) and aerial_ranges[index] < max(
             extent[1] - extent[0], extent[3] - extent[2]
         ):
             for final_position in aerial[index][-1]:
@@ -280,6 +305,9 @@ def main() -> None:
         axis_label_font_size=arguments.axis_label_font_size,
         tick_label_font_size=arguments.tick_label_font_size,
         dpi=arguments.dpi,
+        duration=arguments.duration,
+        proposed_directory=arguments.proposed_dir,
+        show_aerial_footprints=not arguments.no_aerial_footprints,
     )
     print(f"four_method_trajectory_plot={result}")
 
