@@ -69,21 +69,22 @@ def initialize(args, path):
 def environment(config, motion=False):
     env = os.environ.copy()
     env.update(MFGP_SCENARIO_FILE=config['scenario'], MFGP_IMAGE=config['image'],
+               MFGP_ARTIFACTS_DIR=str(ROOT/'output/hardware'),
                ROS_DOMAIN_ID=str(config['domain']), ENABLE_COMMANDS='1' if motion else '0',
                VEHICLE_ID=config.get('vehicle_id') or '')
     return env
 
 
-def commands(config, action, *, motion=False, extra=()):
+def commands(config, action, *, motion=False, extra=(), force_recreate=False):
     role = config['role']
     if role not in ('drone', 'laptop'):
         raise ValueError('invalid deployment role; run init again')
     if motion and (role != 'drone' or action != 'up'):
         raise ValueError('--motion is supported only for drone up')
-    if action in ('check', 'mission') and role != 'laptop':
+    if action in ('check', 'mission', 'preview') and role != 'laptop':
         raise ValueError(f'{action} must run on the laptop')
-    if extra and action not in ('check', 'mission'):
-        raise ValueError('extra options are supported only for check/mission')
+    if extra and action not in ('check', 'mission', 'takeoff', 'preview'):
+        raise ValueError('extra options are supported only for check/mission/takeoff')
     if action not in ('stop', 'logs', 'status'):
         if digest(config['scenario']) != config['scenario_sha256']:
             raise ValueError('scenario changed since init; archive the original and run init --force for an intentional change')
@@ -92,6 +93,11 @@ def commands(config, action, *, motion=False, extra=()):
     services = ['agent'] if role == 'drone' else ['central', 'frame-registry']
     # Separate project names avoid touching an existing SITL or MULLET stack.
     compose += ['-p', 'mfgp_onboard' if role == 'drone' else 'mfgp_laptop']
+    if action == 'takeoff':
+        if role != 'drone':
+            raise ValueError('takeoff must run in a drone agent')
+        return [compose+['exec', '-T', 'agent', '/bin/bash', '/opt/mfgp/docker/entrypoint.sh',
+                         'docker.takeoff_action', '--vehicle', config['vehicle_id'], *extra]]
     if action == 'build':
         interfaces = interface_context(config)
         return [['docker','buildx','build','--load','--file',str(ROOT/'docker/Dockerfile.hardware'),
@@ -105,12 +111,15 @@ def commands(config, action, *, motion=False, extra=()):
     if action == 'validate':
         return [validate]
     if action == 'up':
-        return [validate, compose+['up','--no-build','-d',*services]]
+        return [validate, compose+['up','--no-build','-d',*(['--force-recreate'] if force_recreate else []),*services]]
     if action == 'smoke':
         return [['docker','run','--rm','--network','none',
                  '--mount',f'type=bind,source={config["scenario"]},target=/config/scenario.yaml,readonly',
                  config['image'],'docker.deployment_smoke','--scenario','/config/scenario.yaml']]
-    if action in ('check', 'mission'):
+    if action == 'preview':
+        return [compose+['run','--rm','-T','--no-deps','--entrypoint','/bin/bash','readiness',
+                         '/opt/mfgp/docker/entrypoint.sh','docker.ros_preview',*extra]]
+    if action in ('check', 'mission', 'preview'):
         return [compose+['run','--rm','-T','--no-deps', 'readiness' if action == 'check' else 'mission', *extra]]
     if action == 'logs':
         return [compose+['logs','--tail','100','-f',*services]]
@@ -135,10 +144,11 @@ def main(argv=None):
     init.add_argument('--image', default='mfgp-deployment:hardware')
     init.add_argument('--base-image', default='ghcr.io/skymule-ai/mullet-base:v0.5.1')
     init.add_argument('--force', action='store_true')
-    for action in ('build','validate','smoke','up','stop','status','logs','check','mission'):
+    for action in ('build','validate','smoke','up','stop','status','logs','check','mission','takeoff','preview'):
         command = sub.add_parser(action)
         if action == 'up':
             command.add_argument('--motion', action='store_true')
+            command.add_argument('--force-recreate', action='store_true')
     args, extra = parser.parse_known_args(argv)
     try:
         if args.action == 'init':
@@ -148,7 +158,7 @@ def main(argv=None):
             return 0
         config = json.loads(args.config.expanduser().read_text())
         motion = getattr(args, 'motion', False)
-        plan = commands(config, args.action, motion=motion, extra=extra)
+        plan = commands(config, args.action, motion=motion, extra=extra, force_recreate=getattr(args,'force_recreate',False))
         env = environment(config, motion)
         print(f'Role={config["role"]}, domain={config["domain"]}, image={config["image"]}, ENABLE_COMMANDS={env["ENABLE_COMMANDS"]}', flush=True)
         for command in plan:

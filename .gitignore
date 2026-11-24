@@ -57,3 +57,4 @@ docs/architecture/*
 
 # Per-host deployment settings
 docker/deployment.local.json
+docker/field_hosts.local.json

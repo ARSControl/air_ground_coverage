@@ -88,8 +88,8 @@ python3 docker/deploy.py check --timeout 60 \
   --output /artifacts/preflight_hardware_01.json
 ```
 
-Reports and JSONL telemetry appear in host `output/sitl/` (the shared historical
-artifact location; the directory name does not imply the source was SITL).
+Reports and JSONL telemetry appear in host `output/hardware/`. The field launcher also prefixes report names with
+`hardware_`; manually supplied `--output` filenames are preserved.
 Use unique report names and retain the original scenario YAML for offline plots.
 
 ## Enabling commands and recording a mission
@@ -187,3 +187,9 @@ records the new scenario hash. Rebuild each image (SITL laptop:
 with commands disabled. A disarmed heartbeat should show `state: IDLE` rather
 than `UNKNOWN`; registration and flight pose validity still require the current
 armed/airborne gates. This configuration is not hardware flight validation.
+
+## Field tmux launcher
+
+For confirmed startup across the laptop and selected drones, tiled SSH logs,
+and an operator menu, see [FIELD_OPERATIONS.md](FIELD_OPERATIONS.md). The launcher
+uses the existing saved settings and requires domain 0 on every selected host.

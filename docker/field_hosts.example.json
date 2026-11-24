@@ -1,0 +1,9 @@
+{
+  "session": "mfgp-field",
+  "laptop": {"repo": "~/air_ground_coverage"},
+  "drones": [
+    {"host": "pilot@jetson0", "vehicle": "uav_0", "repo": "~/air_ground_coverage"},
+    {"host": "pilot@jetson1", "vehicle": "uav_1", "repo": "~/air_ground_coverage"},
+    {"host": "pilot@jetson2", "vehicle": "uav_2", "repo": "~/air_ground_coverage"}
+  ]
+}

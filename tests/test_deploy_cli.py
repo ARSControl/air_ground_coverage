@@ -5,6 +5,18 @@ import pytest
 from docker import deploy
 
 
+def test_default_base_matches_hardware_dockerfile(tmp_path):
+    path = tmp_path/'host.json'
+    assert deploy.main(['--config', str(path), 'init', '--role', 'drone',
+                        '--vehicle', 'uav0', '--domain', '99']) == 0
+    import json
+    saved = json.loads(path.read_text())
+    expected = 'ghcr.io/skymule-ai/mullet-base:v0.5.1'
+    assert saved['base_image'] == expected
+    assert 'ARG BASE_IMAGE='+expected in (deploy.ROOT/'docker/Dockerfile.hardware').read_text()
+    assert 'BASE_IMAGE='+expected in deploy.commands(saved, 'build')[0]
+
+
 def config(tmp_path, role='drone'):
     scenario = tmp_path/'scenario.yaml'
     scenario.write_text('scenario fixture')
@@ -153,3 +165,15 @@ def test_init_freezes_interface_pin(tmp_path):
     data = json.loads(saved.read_text())
     assert data['interfaces_commit'] == deploy.interfaces_lock()['commit']
     assert data['interfaces_repository'] == deploy.interfaces_lock()['repository']
+
+
+def test_hardware_recording_directory_overrides_inherited_sitl(tmp_path, monkeypatch):
+    monkeypatch.setenv('MFGP_ARTIFACTS_DIR', '/wrong/sitl')
+    assert deploy.environment(config(tmp_path, 'laptop'))['MFGP_ARTIFACTS_DIR'] == str(deploy.ROOT/'output/hardware')
+
+
+def test_force_recreate_is_explicit_and_keeps_motion_disabled(tmp_path):
+    c=config(tmp_path)
+    assert '--force-recreate' in deploy.commands(c,'up',force_recreate=True)[-1]
+    assert '--force-recreate' not in deploy.commands(c,'up')[-1]
+    assert deploy.environment(c)['ENABLE_COMMANDS']=='0'

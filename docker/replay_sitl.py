@@ -43,6 +43,8 @@ class MissionReplay:
     """Indexed immutable-input replay; no GP or robot integration is executed."""
 
     def __init__(self, report, events, manifest):
+        self.prediction = bool(report.get("prediction", False))
+        self.preview_info = report.get("preview", {})
         self.manifest = manifest
         self.scenario = build_scenario(manifest)
         identity = self.scenario.scenario_hash

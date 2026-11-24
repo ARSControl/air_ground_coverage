@@ -1,0 +1,13 @@
+{
+  "mode": "sitl",
+  "session": "mfgp_sitl",
+  "domain": 42,
+  "scenario": "docker/scenarios/my_scenario2.yaml",
+  "image": "mfgp-deployment:local",
+  "laptop": {},
+  "drones": [
+    {"vehicle": "uav_1"},
+    {"vehicle": "uav_2"},
+    {"vehicle": "uav_3"}
+  ]
+}
