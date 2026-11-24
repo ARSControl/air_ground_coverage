@@ -14,6 +14,7 @@ from std_msgs.msg import String
 from mullet_interfaces.msg import DroneHeartbeat
 import yaml
 
+from docker.cycle_timing import timed_callback
 from docker.deployment_frame_registry import FrameRegistry, FrameSample
 from docker.deployment_settings import scenario_path
 from src.core.deployment_scenario import build_scenario
@@ -40,7 +41,12 @@ class FrameNode(Node):
         self.create_subscription(
             DroneHeartbeat, "/mullet/heartbeat", self._on_heartbeat, qos
         )
-        self.create_timer(0.25, self._publish)
+        timing = self.create_publisher(
+            String, "/mfgp/cycle_timing",
+            QoSProfile(depth=100, reliability=ReliabilityPolicy.RELIABLE),
+        )
+        self.create_timer(0.25, timed_callback(self, timing, "frame_registry", "frame_registry",
+                                               0.25, self._publish, self.scenario_hash))
         self.get_logger().info(
             "SITL frame registry; estimates are not flight validated"
         )

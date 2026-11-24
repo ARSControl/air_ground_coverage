@@ -398,7 +398,13 @@ class CentralAsynchronousEstimator:
         self._gp = settings.gp
         self._latest_posterior: PosteriorSnapshot | None = None
         self._version = 0
-        self._filter_diagnostics = dict(
+        self._data_resets = 0
+        self._filter_diagnostics = self._empty_filter_diagnostics()
+        self.last_update_timing: dict[str, float] = {}
+
+    @staticmethod
+    def _empty_filter_diagnostics():
+        return dict(
             received=0,
             accepted_low=0,
             accepted_high=0,
@@ -416,6 +422,23 @@ class CentralAsynchronousEstimator:
             high_threshold=0.0,
         )
 
+    def reset_data(self) -> None:
+        """Forget every retained and pending observation; return the GP to its prior.
+
+        The latest published posterior and the version counter are kept, so
+        consumers keep the last valid target until the next successful update.
+        Hyperparameters and settings are unchanged.
+        """
+        self._low_buffer = BoundedObservationBuffer(
+            Fidelity.LOW, self.settings.low_retention
+        )
+        self._high_buffer = BoundedObservationBuffer(
+            Fidelity.HIGH, self.settings.high_retention
+        )
+        self._gp = self._new_candidate_gp()
+        self._filter_diagnostics = self._empty_filter_diagnostics()
+        self._data_resets += 1
+
     @property
     def filter_diagnostics(self):
         return dict(
@@ -424,6 +447,7 @@ class CentralAsynchronousEstimator:
             on_full=self.settings.sample_filter.on_full,
             max_total_samples=self.settings.total_retention,
             retained_total=self.low_sample_count + self.high_sample_count,
+            data_resets=self._data_resets,
             **self._filter_diagnostics,
         )
 
@@ -574,6 +598,10 @@ class CentralAsynchronousEstimator:
 
     def update(self, simulation_time: float) -> UpdateReport:
         timestamp = _finite_float(simulation_time, "simulation_time")
+        # Wall-clock seconds of the stages of this call: retention_filter,
+        # hyperparameter_fit, gp_fit, posterior and low_only_projection.
+        timing: dict[str, float] = {}
+        self.last_update_timing = timing
         if self.pending_count == 0:
             return UpdateReport(
                 status=UpdateStatus.NO_NEW_DATA,
@@ -585,6 +613,7 @@ class CentralAsynchronousEstimator:
         selection = None
         pending = ()
         try:
+            filter_start = perf_counter()
             if self.settings.sample_filter.enabled:
                 low_pending = self._low_buffer.pending
                 pending = low_pending + self._high_buffer.pending
@@ -632,6 +661,7 @@ class CentralAsynchronousEstimator:
                     pending_admission=selection.accepted[len(low_pending) :],
                     retained_admission=high_keep,
                 )
+                timing["retention_filter"] = perf_counter() - filter_start
                 if not any(selection.accepted):
                     return self._commit_filtered_only(
                         selection,
@@ -670,6 +700,7 @@ class CentralAsynchronousEstimator:
                     max_iterations=optimization_settings.max_iterations,
                 )
                 optimization_duration = perf_counter() - optimization_start
+                timing["hyperparameter_fit"] = optimization_duration
 
             fit_start = perf_counter()
             candidate_gp.fit(
@@ -681,6 +712,7 @@ class CentralAsynchronousEstimator:
                 high_noise,
             )
             fit_duration = perf_counter() - fit_start
+            timing["gp_fit"] = fit_duration
 
             prediction_start = perf_counter()
             prediction = candidate_gp.predict_high(self.settings.query_points)
@@ -699,6 +731,7 @@ class CentralAsynchronousEstimator:
                 )
                 before = selection.replacement_objective_before
                 if after >= before - self._replacement_tolerance(before):
+                    timing["posterior"] = perf_counter() - prediction_start
                     rejected = replace(
                         selection,
                         accepted=(False,) * len(pending),
@@ -735,6 +768,7 @@ class CentralAsynchronousEstimator:
                 tolerance=self.settings.normalization_tolerance,
             )
             prediction_duration = perf_counter() - prediction_start
+            timing["posterior"] = prediction_duration
             validate_density(
                 density,
                 self.settings.integration_weights,
@@ -769,6 +803,7 @@ class CentralAsynchronousEstimator:
                 low_only_mean = low_only_prediction.mean
                 low_only_variance = low_only_prediction.variance
                 low_only_projection_duration = perf_counter() - low_only_start
+                timing["low_only_projection"] = low_only_projection_duration
 
             next_version = self._version + 1
             snapshot = PosteriorSnapshot(

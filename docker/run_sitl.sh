@@ -33,12 +33,18 @@ case "${1:-up}" in
     reuse_running_scenario
     exec docker compose -f "$script_dir/compose.yaml" run --rm -T --no-deps mission "$@"
     ;;
+  editor)
+    shift
+    reuse_running_scenario
+    export MFGP_UID="$(id -u)" MFGP_GID="$(id -g)"
+    exec docker compose -f "$script_dir/compose.yaml" run --rm --no-deps scenario-editor "$@"
+    ;;
   stop)
     shift
     exec docker compose -f "$script_dir/compose.yaml" stop "$@"
     ;;
   *)
-    echo "Usage: bash docker/run_sitl.sh {up [--motion]|check [options]|mission --duration SECONDS [options]|stop}" >&2
+    echo "Usage: bash docker/run_sitl.sh {up [--motion]|check [options]|mission --duration SECONDS [options]|editor|stop}" >&2
     exit 2
     ;;
 esac

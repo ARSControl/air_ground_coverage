@@ -50,13 +50,26 @@ def evaluate_readiness(
             and history.get(f"accepted_{fidelity}", 0) > 0
         )
 
+    def mission_warmup():
+        # After a mission-start data reset the buffers are empty until the first
+        # scheduled update; the previous posterior stays published meanwhile.
+        data = status.get("mission_data")
+        try:
+            elapsed = now - float(data["started_at"])
+            grace = 2 * float(manifest["estimator"]["update_period_s"]) + 1.0
+            return math.isfinite(elapsed) and 0 <= elapsed <= grace
+        except (KeyError, TypeError, ValueError):
+            return False
+
     if not fresh(status, 2.0):
         reasons.append("central status missing, stale or mismatched")
-    elif (
-        status.get("posterior_version", 0) < 1
-        or status.get("low_sample_count", 0) + status.get("high_sample_count", 0) < 1
-        or not fidelity_contributed("low")
-        or not fidelity_contributed("high")
+    elif status.get("posterior_version", 0) < 1 or (
+        not mission_warmup()
+        and (
+            status.get("low_sample_count", 0) + status.get("high_sample_count", 0) < 1
+            or not fidelity_contributed("low")
+            or not fidelity_contributed("high")
+        )
     ):
         reasons.append("central estimator needs both fidelities and a valid posterior")
     offsets = frames.get("offsets", {}) if isinstance(frames, dict) else {}
@@ -132,3 +145,37 @@ def evaluate_readiness(
         "central": status,
         "vehicles": vehicles,
     }
+
+
+class CommandStats:
+    """Constant-memory statistics of received command times for one vehicle.
+
+    Replaces storing every timestamp: recorder reports are called at about
+    20 Hz, and recomputing gaps over a growing list made their cost grow with
+    mission length until the recorder fell behind and dropped messages.
+    """
+
+    def __init__(self):
+        self.received = 0
+        self.first = None
+        self.last = None
+        self.max_gap = None
+
+    def add(self, time):
+        if self.last is not None:
+            gap = time - self.last
+            self.max_gap = gap if self.max_gap is None else max(self.max_gap, gap)
+        if self.first is None:
+            self.first = time
+        self.last = time
+        self.received += 1
+
+    def summary(self):
+        return {
+            "received": self.received,
+            "last_received_at": self.last,
+            "max_gap_s": self.max_gap,
+            "mean_rate_hz": (self.received - 1) / (self.last - self.first)
+            if self.received > 1 and self.last > self.first
+            else None,
+        }

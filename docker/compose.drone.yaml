@@ -8,6 +8,7 @@ services:
       FASTDDS_BUILTIN_TRANSPORTS: UDPv4
       MFGP_SCENARIO: /config/scenario.yaml
       ENABLE_COMMANDS: ${ENABLE_COMMANDS:-0}
+      OPENBLAS_NUM_THREADS: ${MFGP_BLAS_THREADS:-}  # blank = OpenBLAS default
     volumes:
       - ${MFGP_SCENARIO_FILE:-./scenarios/sitl_three_drone.yaml}:/config/scenario.yaml:ro
     command: [docker.ros_agent, --vehicle, "${VEHICLE_ID:?Set VEHICLE_ID to this drone's scenario ID}"]

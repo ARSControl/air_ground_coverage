@@ -14,6 +14,7 @@ x-runtime: &runtime
     FASTDDS_BUILTIN_TRANSPORTS: UDPv4
     MFGP_SCENARIO: /config/scenario.yaml
     ENABLE_COMMANDS: ${ENABLE_COMMANDS:-0}
+    OPENBLAS_NUM_THREADS: ${MFGP_BLAS_THREADS:-}  # blank = OpenBLAS default
   volumes:
     - ${MFGP_SCENARIO_FILE:-./scenarios/sitl_three_drone.yaml}:/config/scenario.yaml:ro
   restart: "no"
@@ -46,7 +47,7 @@ services:
     command: []
     volumes:
       - ${MFGP_SCENARIO_FILE:-./scenarios/sitl_three_drone.yaml}:/config/scenario.yaml:ro
-      - ../output/sitl:/artifacts
+      - ${MFGP_ARTIFACTS_DIR:-../output/sitl}:/artifacts
   mission:
     <<: *runtime
     profiles: [tools]
@@ -54,7 +55,26 @@ services:
     command: []
     volumes:
       - ${MFGP_SCENARIO_FILE:-./scenarios/sitl_three_drone.yaml}:/config/scenario.yaml:ro
-      - ../output/sitl:/artifacts
+      - ${MFGP_ARTIFACTS_DIR:-../output/sitl}:/artifacts
+  scenario-editor:
+    # Browser scenario editor on http://127.0.0.1:8765 (host network). Read-only
+    # toward vehicles: subscribes to /mullet/heartbeat only. Runs as the host user
+    # so saved scenario files are not owned by root.
+    image: ${MFGP_IMAGE:-mfgp-deployment:local}
+    profiles: [tools]
+    network_mode: host
+    user: "${MFGP_UID:-1000}:${MFGP_GID:-1000}"
+    environment:
+      ROS_DOMAIN_ID: ${ROS_DOMAIN_ID:-42}
+      FASTDDS_BUILTIN_TRANSPORTS: UDPv4
+      HOME: /tmp
+      ROS_LOG_DIR: /tmp/ros_log
+    entrypoint: [/bin/bash, /opt/mfgp/docker/entrypoint.sh, docker.scenario_editor_server]
+    command: [--base, /config/scenario.yaml, --output-dir, /scenarios, --port, "${MFGP_EDITOR_PORT:-8765}"]
+    volumes:
+      - ${MFGP_SCENARIO_FILE:-./scenarios/sitl_three_drone.yaml}:/config/scenario.yaml:ro
+      - ./scenarios:/scenarios
+    restart: "no"
   deployment-smoke:
     profiles: [smoke]
     image: ${MFGP_IMAGE:-mfgp-deployment:local}

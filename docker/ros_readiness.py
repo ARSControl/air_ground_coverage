@@ -13,7 +13,7 @@ from std_msgs.msg import String
 from mullet_interfaces.msg import MissionCommand
 import yaml
 
-from docker.deployment_readiness import evaluate_readiness
+from docker.deployment_readiness import CommandStats, evaluate_readiness
 from docker.deployment_settings import vehicle_endpoint, scenario_path
 from src.core.deployment_scenario import build_scenario
 
@@ -25,8 +25,10 @@ class ReadinessNode(Node):
         self.scenario_hash = build_scenario(manifest).scenario_hash
         self.status = self.frames = self.target = None
         self.agents, self.poses, self.plans = {}, {}, {}
-        self.commands = {v["id"]: [] for v in manifest["vehicles"]}
+        self.commands = {v["id"]: CommandStats() for v in manifest["vehicles"]}
         self.events = event_stream
+        # Topics kept in memory (status, target, ...) but not written to events.
+        self.unrecorded_topics = set()
         qos = QoSProfile(depth=100, reliability=ReliabilityPolicy.RELIABLE)
         latched = QoSProfile(
             depth=1,
@@ -34,6 +36,7 @@ class ReadinessNode(Node):
             durability=DurabilityPolicy.TRANSIENT_LOCAL,
         )
         for topic in (
+            "cycle_timing",
             "status",
             "frame_offsets",
             "aerial_target",
@@ -80,7 +83,8 @@ class ReadinessNode(Node):
             value = json.loads(message.data)
             if not isinstance(value, dict):
                 return
-            self._record(topic, value)
+            if topic not in self.unrecorded_topics:
+                self._record(topic, value)
             if topic == "status":
                 self.status = value
             elif topic == "aerial_target":
@@ -101,7 +105,7 @@ class ReadinessNode(Node):
 
     def _command(self, vehicle, message):
         now = self.get_clock().now().nanoseconds * 1e-9
-        self.commands[vehicle].append(now)
+        self.commands[vehicle].add(now)
         self._record(
             "command",
             {
@@ -128,17 +132,10 @@ class ReadinessNode(Node):
             require_mission=require_mission,
         )
         stats = {}
-        for vehicle, times in self.commands.items():
-            gaps = [b - a for a, b in zip(times, times[1:])]
-            stats[vehicle] = {
-                "received": len(times),
-                "last_received_at": times[-1] if times else None,
-                "max_gap_s": max(gaps) if gaps else None,
-                "mean_rate_hz": (len(times) - 1) / (times[-1] - times[0])
-                if len(times) > 1 and times[-1] > times[0]
-                else None,
-            }
-            if require_mission and (not times or now - times[-1] > 0.25):
+        for vehicle, command_stats in self.commands.items():
+            stats[vehicle] = command_stats.summary()
+            last = command_stats.last
+            if require_mission and (last is None or now - last > 0.25):
                 result["reasons"].append(f"{vehicle}: no observed fresh ROS command")
         result["command_stats"] = stats
         result["ready"] = not result["reasons"]

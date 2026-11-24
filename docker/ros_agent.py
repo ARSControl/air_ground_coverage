@@ -23,6 +23,10 @@ from docker.deployment_onboard_planner import OnboardPlanner
 from src.core.deployment_scenario import build_scenario
 
 
+from docker.cycle_timing import timed_callback
+from docker.preview_services import install_agent_snapshot
+
+
 class SensingAgent(Node):
     def __init__(self, manifest, vehicle_id, enable_commands=False):
         super().__init__(f"mfgp_sensing_{vehicle_id}")
@@ -68,14 +72,20 @@ class SensingAgent(Node):
         self.proposal_publisher = self.create_publisher(
             String, "/mfgp/proposed_velocity", qos
         )
-        self.create_subscription(String, "/mfgp/aerial_target", self._target, latched)
+        self.timing_publisher = self.create_publisher(String, '/mfgp/cycle_timing', QoSProfile(depth=100, reliability=ReliabilityPolicy.RELIABLE))
+        # Planner inputs: parsing the full-grid target and teammates' poses.
+        target_period = float(manifest["estimator"]["update_period_s"])
+        sensor_period = float(scenarios[0]["sensor"]["period_s"])
+        self.create_subscription(String, "/mfgp/aerial_target",
+                                 self._timed('target_input', target_period, self._target), latched)
         self.create_subscription(
-            String, f"/mfgp/team_pose/{self.planner.role}", self._peer_pose, qos
+            String, f"/mfgp/team_pose/{self.planner.role}",
+            self._timed('peer_pose', sensor_period, self._peer_pose), qos
         )
         self.team_pose_publisher = self.create_publisher(
             String, f"/mfgp/team_pose/{self.planner.role}", qos
         )
-        self.create_timer(self.settings.planner_period, self._plan)
+        self.create_timer(self.settings.planner_period, self._timed('planner', self.settings.planner_period, self._plan))
         self.publisher = self.create_publisher(String, "/mfgp/sample_request", qos)
         self.pose_publisher = self.create_publisher(String, "/mfgp/pose", qos)
         self.agent_status_publisher = self.create_publisher(
@@ -94,11 +104,16 @@ class SensingAgent(Node):
                 vehicle_endpoint(scenarios[0]["namespace"], "command"),
                 QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT),
             )
-            self.create_timer(1.0 / self.settings.command_hz, self._command)
-        self.create_timer(float(scenarios[0]["sensor"]["period_s"]), self._sample)
+            self.create_timer(1.0 / self.settings.command_hz, self._timed('command', 1.0 / self.settings.command_hz, self._command))
+        self.create_timer(float(scenarios[0]['sensor']['period_s']), self._timed('sampling', float(scenarios[0]['sensor']['period_s']), self._sample))
+        self.preview_service = install_agent_snapshot(self)
         self.get_logger().info(
             f"Agent command output enabled: {enable_commands}; MULLET must enter MISSION externally"
         )
+
+    def _timed(self, loop, period, callback):
+        return timed_callback(self, self.timing_publisher, self.vehicle_id, loop,
+                              period, callback, self.expected_hash)
 
     def _target(self, message):
         try:

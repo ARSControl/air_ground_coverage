@@ -14,6 +14,30 @@ def manifest():
     return yaml.safe_load(Path("docker/scenarios/sitl_three_drone.yaml").read_text())
 
 
+def test_existing_mullet_root_namespace_is_supported():
+    from docker.deployment_settings import vehicle_endpoint
+    data = manifest()
+    data['vehicles'][0].update(id='uav_0', namespace='/')
+    DeploymentSettings.from_manifest(data)
+    from docker.validate_deployment import validate
+    from docker.deployment_frame_registry import FrameRegistry
+    assert validate(data, 'drone', 'uav_0')['vehicle_id'] == 'uav_0'
+    assert FrameRegistry.from_manifest(data).reference_id == 'uav_0'
+    for suffix in ('command', 'hold', 'start_mission'):
+        assert vehicle_endpoint('/', suffix) == '/' + suffix
+        assert vehicle_endpoint('/uav0', suffix) == '/uav0/' + suffix
+    data['vehicles'][1]['namespace'] = '/'
+    with pytest.raises(ValueError):
+        DeploymentSettings.from_manifest(data)
+
+
+@pytest.mark.parametrize('namespace', ['', 'uav0', '//', '/uav0/', '/bad-name'])
+def test_invalid_namespace_endpoint_is_rejected(namespace):
+    from docker.deployment_settings import vehicle_endpoint
+    with pytest.raises(ValueError):
+        vehicle_endpoint(namespace, 'command')
+
+
 def test_sitl_config_covers_startup_drift_and_has_explicit_rates():
     settings = DeploymentSettings.from_manifest(manifest())
     assert settings.bounds[0][0] < -1

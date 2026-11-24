@@ -69,6 +69,9 @@ class DeploymentEstimator:
             discrepancy_kernel=RBFKernel(delta["length_scale_m"], delta["variance"]),
             jitter=settings["jitter"],
         )
+        self.reset_on_mission_start = settings.get("reset_on_mission_start", False)
+        if not isinstance(self.reset_on_mission_start, bool):
+            raise ValueError("reset_on_mission_start must be boolean")
         retention = settings["retention"]
         policy = retention.get("policy", "newest")
         if policy not in {"newest", "paper_epistemic"}:
@@ -123,6 +126,23 @@ class DeploymentEstimator:
         self._next_update = None
         self._last_time = None
         self._latest_pending_time = None
+        self._data_start = None
+        self.dropped_before_start = 0
+
+    def reset_data(self, timestamp):
+        """Start a new data window: forget all samples and drop any older than timestamp.
+
+        The published posterior and the update schedule are unchanged. The batch
+        cache is cleared; a retried pre-start batch is then dropped by its timestamps.
+        """
+        start = float(timestamp)
+        if not math.isfinite(start):
+            raise ValueError("reset time must be finite")
+        self.estimator.reset_data()
+        self._batches = {}
+        self._latest_pending_time = None
+        self._data_start = start
+        self.dropped_before_start = 0
 
     def submit_batch(self, scenario_hash, vehicle_id, request_id, observations):
         """Queue a batch exactly once within the current process session."""
@@ -145,9 +165,13 @@ class DeploymentEstimator:
             return 0
         if len(self._batches) >= self._max_batches:
             raise ValueError("batch cache full")
-        count = self.estimator.submit_many(batch)
-        if batch:
-            newest = max(o.timestamp for o in batch)
+        kept = batch
+        if self._data_start is not None:
+            kept = tuple(o for o in batch if o.timestamp >= self._data_start)
+            self.dropped_before_start += len(batch) - len(kept)
+        count = self.estimator.submit_many(kept)
+        if kept:
+            newest = max(o.timestamp for o in kept)
             self._latest_pending_time = (
                 newest
                 if self._latest_pending_time is None

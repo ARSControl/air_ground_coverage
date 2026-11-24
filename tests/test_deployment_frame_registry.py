@@ -5,6 +5,19 @@ import pytest
 from docker.deployment_frame_registry import FrameRegistry, FrameSample
 
 
+def test_manifest_order_selects_renamed_reference():
+    manifest = {'vehicles': [{'id': 'uav0'}, {'id': 'uav2'}]}
+    registry = FrameRegistry.from_manifest(manifest)
+    assert registry.reference_id == 'uav0'
+    registry.observe('uav0', FrameSample(10, (0, 0), (0, 0), 1), 10)
+    assert registry.offsets(10)['uav0'] == pytest.approx((0, 0))
+
+
+def test_default_scenario_reference_is_preserved():
+    registry = FrameRegistry.from_manifest({'vehicles': [{'id': 'uav_1'}, {'id': 'uav_2'}]})
+    assert registry.reference_id == 'uav_1'
+
+
 def s(time, x, y, lat, lon, sequence):
     return FrameSample(time, (x, y), (lat, lon), sequence)
 

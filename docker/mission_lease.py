@@ -24,3 +24,16 @@ def lease_expiry(packet, scenario_hash, vehicle_id, now):
         return expiry
     except (KeyError, TypeError, ValueError, OverflowError):
         return 0.0
+
+
+def mission_session(packet, scenario_hash, vehicle_ids, now):
+    """Return the session of a valid, enabled lease covering exactly the team, else None."""
+    try:
+        ids = packet["vehicle_ids"]
+        if not isinstance(ids, list) or set(ids) != set(vehicle_ids) or not vehicle_ids:
+            return None
+        if all(lease_expiry(packet, scenario_hash, v, now) > 0 for v in vehicle_ids):
+            return packet["session"]
+    except (KeyError, TypeError):
+        pass
+    return None

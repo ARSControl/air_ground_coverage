@@ -1,5 +1,8 @@
 """Sequential central sensing and MFGP runtime, independent of ROS."""
 
+from time import perf_counter
+
+from docker.mission_lease import mission_session
 from src.core.deployment_estimator import DeploymentEstimator
 from src.core.deployment_scenario import build_scenario
 from src.core.multifidelity_estimator import UpdateStatus
@@ -13,6 +16,35 @@ class DeploymentRuntime:
         self.estimator = DeploymentEstimator(
             manifest, self.scenario.scenario_hash, grid_points=grid_points
         )
+        self.vehicle_ids = [v["id"] for v in manifest["vehicles"]]
+        self._mission_session = None
+        self._mission_started_at = None
+        # Wall seconds of the last sample(): sensor_emulation is the simulated
+        # truth read (absent on real robots); ingest is queueing into the MFGP.
+        self.last_sample_timing = {}
+
+    @property
+    def mission_data(self):
+        """Status of the mission data window, or None before the first reset."""
+        if self._mission_session is None:
+            return None
+        return dict(session=self._mission_session, started_at=self._mission_started_at,
+                    dropped_before_start=self.estimator.dropped_before_start)
+
+    def start_mission(self, lease, now):
+        """Reset estimator data once per new enabled mission-lease session.
+
+        Returns True when a reset happened. Disabled unless the scenario sets
+        estimator.reset_on_mission_start.
+        """
+        if not self.estimator.reset_on_mission_start:
+            return False
+        session = mission_session(lease, self.scenario.scenario_hash, self.vehicle_ids, now)
+        if session is None or session == self._mission_session:
+            return False
+        self.estimator.reset_data(now)
+        self._mission_session, self._mission_started_at = session, float(now)
+        return True
 
     def sample(self, request):
         """Apply an idempotent sample request and queue its observations."""
@@ -29,6 +61,8 @@ class DeploymentRuntime:
         scenario_hash = request["scenario_hash"]
         vehicle_id = request["vehicle_id"]
         request_id = request["request_id"]
+        self.last_sample_timing = timing = {}
+        started = perf_counter()
         batch = self.scenario.service.sample(
             scenario_hash,
             vehicle_id,
@@ -37,9 +71,12 @@ class DeploymentRuntime:
             request["position"],
             request["heading"],
         )
+        sampled = perf_counter()
+        timing["sensor_emulation"] = sampled - started
         submitted = self.estimator.submit_batch(
             scenario_hash, vehicle_id, request_id, batch
         )
+        timing["ingest"] = perf_counter() - sampled
         return {
             "scenario_hash": scenario_hash,
             "vehicle_id": vehicle_id,

@@ -49,6 +49,7 @@ class TimedMissionNode(ReadinessNode):
         self.stop_ros_time = None
         self.start_ros_time = None
         self.futures = []
+        self.final_target = None
         self.create_timer(0.1, self._publish_lease)
 
     def _publish_lease(self):
@@ -107,6 +108,7 @@ class TimedMissionNode(ReadinessNode):
         self._publish_lease()
         if self.stop_ros_time is None:
             self.stop_ros_time = self.get_clock().now().nanoseconds * 1e-9
+            self.final_target = self.target
             self._record(
                 "mission_lifecycle",
                 dict(
@@ -254,6 +256,12 @@ def main():
     parser.add_argument("--ready-timeout", type=float, default=60)
     parser.add_argument("--service-timeout", type=float, default=5)
     parser.add_argument("--output", type=Path, default=Path("/artifacts/mission.json"))
+    parser.add_argument(
+        "--final-target-only",
+        action="store_true",
+        help="do not log every posterior target; write the one held at HOLD request "
+        "to <output>.final_target.json",
+    )
     args = parser.parse_args()
     if not all(
         math.isfinite(v) and v > 0
@@ -274,6 +282,8 @@ def main():
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
     with args.output.with_suffix(".events.jsonl").open("w", encoding="utf-8") as events:
         node = TimedMissionNode(manifest, events)
+        if args.final_target_only:
+            node.unrecorded_topics.add("aerial_target")
         try:
             outcome = execute(
                 node,
@@ -288,6 +298,15 @@ def main():
             args.output.write_text(
                 json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
             )
+            if args.final_target_only:
+                final = dict(
+                    target=node.final_target if node.final_target is not None else node.target,
+                    captured_at_hold_request=node.final_target is not None,
+                    hold_requested_at=node.stop_ros_time,
+                )
+                args.output.with_suffix(".final_target.json").write_text(
+                    json.dumps(final, allow_nan=False) + "\n", encoding="utf-8"
+                )
             print(json.dumps(outcome, indent=2, allow_nan=False), flush=True)
         finally:
             node.destroy_node()
