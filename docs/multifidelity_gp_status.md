@@ -4845,3 +4845,1042 @@ committed: pull requests upload it as a 30-day workflow artifact, and a push to
 - `git diff --cached --check` passed. No algorithmic changes were introduced
   while preparing these commits; no equation changes required. No flight
   commands, Docker service restarts or remote push performed.
+
+## Hardware base selection (2026-11-05)
+
+- Changed `docker/Dockerfile.hardware` and the `docker/deploy.py init` default
+  to `ghcr.io/skymule-ai/mullet-base:v0.5.1`, as requested for onboard MULLET.
+  Updated `docker/DEPLOYMENT.md`; existing saved host settings remain unchanged.
+- Added `tests/test_deploy_cli.py` regression for initialization and propagation
+  into the Buildx command. Initial test-first run: 1 expected failure, 9 passed;
+  after implementation: 11 passed using `.venv/bin/python -m pytest -q
+  tests/test_deploy_cli.py tests/test_deployment_compose_demo.py
+  --junitxml=/tmp/mfgp-base-tests.xml`. `git diff --check` passed.
+- Generated `docs/assets/hardware_base/summary.png` and JSON from real CLI
+  initialization/build-plan outputs with an inline Matplotlib Python command.
+  This is configuration evidence only: no image pull/build, ARM64 import check,
+  container restart or flight was performed. Image compatibility remains to be
+  validated on the Jetson. No estimator/controller mathematics changed; no
+  numerical or behavioral regression is established by these configuration tests.
+
+## Renamed hardware frame reference (2026-11-05)
+
+- Fixed ROS registry startup hard-coding `uav_1`: `FrameRegistry.from_manifest`
+  now selects the first scenario vehicle. Changed deployment_frame_registry.py,
+  ros_frame_registry.py, test_deployment_frame_registry.py, deployment guide and
+  mathematical reference/equation-to-code explanation. Existing SITL order keeps
+  its reference; hardware order beginning with uav0 now initializes correctly.
+- Test-first run: 2 expected failures, 4 passed. After implementation,
+  `.venv/bin/python -m pytest -q tests/test_deployment_frame_registry.py
+  tests/test_deploy_cli.py tests/test_deployment_compose_demo.py
+  --junitxml=/tmp/mfgp-reference-tests.xml`: 17 passed.
+- Inline Matplotlib command generated docs/assets/hardware_frame_reference/
+  summary.png and summary.json from actual synchronized synthetic-sample
+  registration: uav0 east offset 0, uav2 approximately 1.1132 m.
+  No observed regression in tested behavior; no ROS/hardware restart or live
+  localization validation performed. Physical registration remains unvalidated.
+
+## Adapter for unchanged MULLET root namespace (2026-11-05)
+
+- Added root namespace validation and `vehicle_endpoint` to
+  docker/deployment_settings.py. Updated ros_agent.py, ros_readiness.py,
+  ros_timed_mission.py and role_speed_probe.py/timed_mission_probe.py to use
+  canonical single-slash command/service paths. Retained strict heartbeat
+  identity/schema checks and duplicate namespace rejection. Updated the local
+  hardware_three_drone.yaml first entry to observed ID uav_0, namespace /;
+  remaining uav1/uav2 entries still need their actual heartbeat confirmation.
+- Added root-path, malformed-namespace, duplicate-root, offline drone validation
+  and renamed reference tests in test_deployment_sitl_readiness.py. Initial
+  test-first run: 6 expected failures, 7 passed. After implementation ran
+  `.venv/bin/python -m pytest -q tests/test_deployment*.py
+  tests/test_deploy_cli.py tests/test_timed_mission.py
+  tests/test_aerial_multifidelity_feedback.py
+  --junitxml=/tmp/mfgp-root-adapter-tests.xml`: 107 passed in 4.04 s.
+- Ran an inline Python/Matplotlib command using validate(), run_smoke() and
+  vehicle_endpoint() on the actual hardware manifest. Generated deterministic
+  docs/assets/hardware_root_adapter/summary.png and summary.json. Smoke LOW=3,
+  HIGH=3, posterior version=2, target max change approximately 0.000185505;
+  existing tests retain HIGH-to-aerial command/trajectory feedback coverage.
+- Updated docker/DEPLOYMENT.md with identity, paths and host rebuild/reinit
+  workflow. No mathematical equations changed. No observed offline numerical or
+  behavioral regression. Docker socket inspection lacked local permissions;
+  no image rebuild, live ROS validation, container restart or flight performed.
+  Jetson/laptop rebuilds and actual multi-host namespace checks remain pending.
+
+## 2026-11-07 — Shared-row parameter sensitivity figure
+
+- Reviewed `docs/reviewer_revision_progress.md` and the existing saved parameter
+  sweep. Added a three-panel figure sharing parameter-condition rows for final
+  coverage effectiveness, final KL divergence, and final NRMSE. Each panel uses
+  its own horizontal scale and the existing mean paired change from its factor
+  reference with deterministic bootstrap 95% intervals. No metric definition or
+  simulation equation changed.
+- Changed `evaluation/multifidelity_parameter_sweep.py` (shared drawing helper
+  and joint figure), `evaluation/plot_multifidelity_parameter_sweep_summary.py`
+  (`--joint-effects` PNG/PDF export), and
+  `tests/test_multifidelity_parameter_sweep.py` (shared-axis layout contract).
+- Real archived-output visual summary:
+  `output/multifidelity_parameter_sweep_sweep/plots/all_parameters__coverage_kl_nrmse__paired_effects.png`
+  and matching `.pdf`. All generated figures remain in the existing test folder.
+- Commands: `.venv/bin/python -m pytest -q tests/test_multifidelity_parameter_sweep.py -k joint`
+  initially failed as expected before implementation (missing function).
+  `.venv/bin/python -m pytest -q tests/test_multifidelity_parameter_sweep.py`
+  then passed all 7 tests. Final regression command:
+  `.venv/bin/python -m pytest -q tests/test_multifidelity_parameter_sweep.py tests/test_aerial_multifidelity_feedback.py`
+  passed all 15 tests in 16.76 s, including ground-to-aerial feedback checks.
+- Reproduce figures:
+  `MPLCONFIGDIR=/tmp/ral-mpl .venv/bin/python evaluation/plot_multifidelity_parameter_sweep_summary.py --manifest output/multifidelity_parameter_sweep_sweep/manifest.json --joint-effects`.
+- No numerical or behavioral regressions observed in the focused checks.
+  Saved experiment archives were reused. Positive coverage effects and negative
+  KL/NRMSE effects indicate improvement; interval overlap with zero should be
+  retained when interpreting the figure. Mathematical definitions are unchanged.
+
+### Shared horizontal axis revision
+
+- Revised the joint figure to overlay coverage (green), KL (orange), and NRMSE
+  (blue) on one horizontal axis, with vertically offset markers and a legend.
+  Retains original paired differences and bootstrap intervals; NRMSE is visually
+  smaller because its changes are smaller in these units. Metric equations unchanged.
+- Updated plotting helper and layout test; regenerated the same PNG/PDF using
+  the reproduction command above. Ran
+  `.venv/bin/python -m pytest -q tests/test_multifidelity_parameter_sweep.py`.
+  No simulation behavior changed; results recorded below.
+- Result: 7 passed in 16.69 s; no regressions observed in the sweep tests.
+
+### Single-column paper formatting
+
+- Updated `evaluation/multifidelity_parameter_sweep.py` joint figure to an exact
+  3.5-inch width (88.9 mm), with 9-point tick labels, 10-point axis label, compact
+  condition labels and a top legend. Export uses 600-dpi PNG and vector PDF with
+  embedded TrueType fonts. Real-output PNG visually inspected for clipping.
+- Regenerated existing PNG/PDF with the same `--joint-effects` command above.
+  `.venv/bin/python -m pytest -q tests/test_multifidelity_parameter_sweep.py`:
+  7 passed in 16.21 s. No numerical changes or observed regressions; metric
+  definitions remain unchanged. Updated this status log alongside plotting code.
+
+### Horizontal alternative (separate files)
+
+- Added optional transposed joint effects and CLI `--horizontal` in the two
+  parameter-sweep plotting modules. Conditions run along x; paired changes and
+  bootstrap intervals run along y. Same colors and original metric units.
+- Generated separate `all_parameters__coverage_kl_nrmse__paired_effects__horizontal.png`
+  and `.pdf` in the existing plots folder; previous figures were not overwritten.
+  Dimensions: 3.5 by 2.8 inches, 600-dpi PNG; inspected real-output figure.
+- Reproduction: append `--horizontal` to the existing `--joint-effects` command.
+  `.venv/bin/python -m pytest -q tests/test_multifidelity_parameter_sweep.py`:
+  7 passed in 17.12 s. `pdffonts` on the new PDF reports embedded CID TrueType
+  DejaVuSans only, no Type 3 fonts. No numerical or behavioral changes.
+
+### NLPD joint figures
+
+- Replaced NRMSE with archived final marginal NLPD in both joint layouts.
+  Updated the joint plotter, CLI names/help and legend test. Automatic metric
+  ticks accommodate the wider NLPD range; definitions/statistics are unchanged.
+- Regenerated vertical and horizontal PNG/PDF using the same commands, with
+  filenames `all_parameters__coverage_kl_nlpd__paired_effects` and suffix
+  `__horizontal`. Earlier NRMSE figures remain available.
+- Sweep tests: 7 passed in 15.49 s. Inspected archived-output vertical figure
+  and corrected crowded ticks. Both PDFs checked with `pdffonts`: embedded
+  CID TrueType, no Type 3. No numerical or behavioral regressions observed.
+
+### Coverage and KL only
+
+- Updated joint plotting function, CLI and layout test to display coverage and
+  KL only. Generated separate vertical/horizontal PNG and PDF files named
+  `all_parameters__coverage_kl__paired_effects` (horizontal adds `__horizontal`)
+  in the existing sweep plots folder; previous three-metric figures retained.
+- Commands: same archive-only `--joint-effects` regeneration with and without
+  `--horizontal`; `.venv/bin/python -m pytest -q tests/test_multifidelity_parameter_sweep.py`
+  (7 passed in 16.41 s); `pdffonts` on both new PDFs (embedded CID TrueType only).
+  Inspected real-output horizontal figure. No metric equations or simulation
+  behavior changed; no regressions observed in focused tests.
+
+### Paper table preview
+
+- Added experiment-local `render_table_preview.py`; generated
+  `plots/parameter_sensitivity_table_preview.{png,pdf,csv}` from existing archives.
+  Four metrics, 15 non-reference conditions, 30 paired episodes each; retains
+  existing deterministic bootstrap equations and original units. Two-column
+  width (7.16 inches), grouped rows and pointwise 95% intervals.
+- Ran `MPLCONFIGDIR=/tmp/ral-mpl .venv/bin/python output/multifidelity_parameter_sweep_sweep/render_table_preview.py`:
+  all shape, finite-data and reference checks passed (60 summaries).
+  Visually inspected PNG. `pdffonts` confirms embedded TrueType only.
+  No production simulation or metric changes; prior sweep tests remain applicable.
+  Preview uses abbreviated range/noise reference labels; publication caption
+  should specify their physical values from the frozen configuration.
+
+## 2026-11-07 — Full-visibility 60-second cost overlays
+
+- Added `evaluation/plot_full_visibility_locational_cost.py` and
+  `tests/test_full_visibility_cost_overlay.py`. Archive-only plotting uses the
+  first 60 seconds of the 90-second four-method archive and all 60 seconds of
+  the full-visibility archive. Both have 30 episodes. Exact scenario-array
+  checks cover seeds, truth, grid/weights, obstacle maps and initial states;
+  time-window checks reject missing data instead of extrapolating.
+- Inspected resolved aerial/ground configuration differences: only sensing
+  depth and full-visibility protocol metadata differ. Aerial radius changes
+  10 to 70.7107 and ground radius 5 to 70.7107. Label explicitly identifies
+  full A+G visibility. Locational-cost equations in both evaluators match.
+  Metric definitions unchanged; no mathematical-reference update required.
+- Outputs (PNG/PDF): full-visibility folder `plots/locational_cost_60s`;
+  four-method 90s folder `plots/locational_cost_with_full_visibility_60s` and
+  `plots/coverage_locational_cost_with_full_visibility_60s`. The latter includes
+  full-footprint coverage, which saturates and must not be interpreted as a
+  fixed-sensing-footprint comparison. Existing figures preserved.
+- Provenance, pairing checks, sensing differences, bootstrap settings and
+  endpoint means saved in `plots/full_visibility_overlay_60s.json`.
+- Commands: `.venv/bin/python -m pytest -q tests/test_full_visibility_cost_overlay.py tests/test_four_method_comparison_pipeline.py tests/test_full_visibility_comparison_pipeline.py`
+  (7 passed in 10.38 s);
+  `MPLCONFIGDIR=/tmp/ral-mpl .venv/bin/python evaluation/plot_full_visibility_locational_cost.py`;
+  `pdffonts` on all three generated PDFs (embedded CID TrueType only).
+  Real-output five-curve figure visually inspected. Initial read-only inspection
+  called load_archive without required expected_kind, failed, then corrected
+  to direct NPZ inspection; no archive modifications occurred.
+- Mean cost at 60 s: proposed 26.9832; Rudolph-LR 250.3194; Rudolph 35.4230;
+  Zhang 37.1541; proposed full A+G 24.4057. Pointwise 95% bootstrap intervals
+  use 2000 episode resamples and seed 20260809. No numerical or behavioral
+  regressions observed in focused tests; simulations were not rerun.
+
+### Consistent visibility line styles
+
+- Updated `evaluation/plot_four_method_comparison.py` and
+  `evaluation/plot_full_visibility_locational_cost.py`: limited-range Proposed
+  and Rudolph use dashed lines; full-visibility Proposed, Rudolph and Zhang
+  use solid lines. Colors and archived numerical results retained.
+- Regenerated all three 60-second overlay/isolation PNG/PDF pairs using
+  `MPLCONFIGDIR=/tmp/ral-mpl .venv/bin/python evaluation/plot_full_visibility_locational_cost.py`.
+  Regenerated original 30s and 90s `coverage_locational_cost.png` via
+  `plot_four_method_comparison`, preserving saved image dimensions.
+- `.venv/bin/python -m pytest -q tests/test_full_visibility_cost_overlay.py tests/test_four_method_comparison_pipeline.py`:
+  5 passed in 5.50 s. `pdffonts` on refreshed five-method cost PDF confirms
+  embedded CID TrueType. No mathematical changes or numerical regressions.
+
+## Corrected aerial-only full-visibility run — in progress
+
+- User authorized a new 30-episode 60-second proposed-method run. Resolved
+  config in `output/aerial_full_visibility_comparison_60s/resolved_config.yaml`
+  changes aerial radius to 70.7107, retains ground radius 5, uses dt 0.1 and
+  600 steps. No estimator/controller code changed. Mathematical reference
+  updated with the precise comparison protocol.
+- Pre-run tests: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MPLCONFIGDIR=/tmp/ral-mpl .venv/bin/python -m pytest -q tests/test_full_visibility_cost_overlay.py tests/test_aerial_multifidelity_feedback.py`:
+  10 passed in 1.01 s.
+- Run command: `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MPLCONFIGDIR=/tmp/ral-mpl .venv/bin/python evaluation/run_multifidelity_comparison.py --config output/aerial_full_visibility_comparison_60s/resolved_config.yaml --output output/aerial_full_visibility_comparison_60s/multifidelity/raw.npz --episodes 30 --num-steps 600`.
+  Log is `output/aerial_full_visibility_comparison_60s/run.log`.
+- Plotter switched to corrected archive, rejects a ground-radius mismatch, and
+  labels proposed full aerial visibility. Completion and artifacts pending.
+
+### Corrected run completed and figures regenerated
+
+- All 30 episodes x 600 steps completed successfully. Raw archive is 364 MB;
+  1800 posterior records, 60 updates per episode. Post-run exact pairing checks
+  passed against the original four-method scenarios; saved radii are aerial
+  70.71067811865476 and ground 5, horizon 60 seconds. All evaluated cost and
+  coverage values are finite. Initial mean coverage 0.023354584482288228 matches
+  the original comparison; coverage is no longer identically one.
+- Added experiment-local `finish_and_plot.py` to reuse existing single-condition
+  evaluator then run the corrected overlay plotter. Command:
+  `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MPLCONFIGDIR=/tmp/ral-mpl .venv/bin/python output/aerial_full_visibility_comparison_60s/finish_and_plot.py`.
+  Evaluated archive saved in the new experiment folder. Reproduction logs:
+  `run.log`, `evaluation.log`; plot provenance remains in the four-method folder
+  `plots/full_visibility_overlay_60s.json`.
+- Corrected PNG/PDF outputs: new experiment `plots/locational_cost_60s`;
+  original four-method 90s folder `plots/locational_cost_with_full_visibility_60s`
+  and `plots/coverage_locational_cost_with_full_visibility_60s`. These replace
+  the misleading full A+G overlay; original raw archives are retained. Visually
+  inspected the two-panel corrected real-output summary. Solid lines denote
+  full aerial visibility, dashed lines limited range; every ground radius is 5.
+- At 60 s, mean coverage full aerial 0.718797 versus limited 0.738100;
+  mean cost full aerial 28.368985 versus limited 26.983176. Full aerial sensing
+  does not improve these endpoint averages; no significance claim is made.
+  This is an experimental result, not a numerical regression. No estimator or
+  controller implementation changed.
+- `pdffonts` on all three corrected PDFs reports embedded CID TrueType only.
+  Pre-plot focused tests: 5 passed in 5.49 s. Final feedback/plotting selection
+  is recorded below. Mathematical protocol reference updated in the same
+  milestone; coverage and cost equations remain unchanged.
+- Final command: `.venv/bin/python -m pytest -q tests/test_full_visibility_cost_overlay.py tests/test_four_method_comparison_pipeline.py tests/test_aerial_multifidelity_feedback.py`:
+  13 passed in 5.76 s, including HIGH-observation influence on aerial target
+  and behavior. No regressions observed in these checks.
+
+### Paper-readable comparison styling
+
+- Increased plotted line width to 2.2 pt, axis text to 11 pt, ticks to 10 pt,
+  and legends to 9 pt in `evaluation/plot_full_visibility_locational_cost.py`.
+  Regenerated the three corrected 60-second PNG/PDF pairs from saved archives
+  with `OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MPLCONFIGDIR=/tmp/ral-mpl .venv/bin/python evaluation/plot_full_visibility_locational_cost.py`.
+  Visually inspected the two-panel output; colors and line styles retained.
+- `.venv/bin/python -m pytest -q tests/test_full_visibility_cost_overlay.py tests/test_four_method_comparison_pipeline.py`: 5 passed in 5.62 s.
+  `pdffonts` confirms embedded CID TrueType and no Type 3 in the two-panel PDF.
+  No equations or numerical outputs changed; no regressions observed.
+
+## Field tmux launcher milestone (2026-11-09)
+
+Added `docker/field_tmux.py`, `docker/field_hosts.example.json`,
+`docker/FIELD_OPERATIONS.md`, and `tests/test_field_tmux.py`; linked the guide
+from `docker/DEPLOYMENT.md` and ignored `docker/field_hosts.local.json`.
+The Python host launcher reuses deploy.py, checks per-host domain 0, identity,
+scenario hash and Git revision, and confirms service startup, motion enablement,
+mission start, builds and shutdown. It provides laptop logs/operator panes and
+one tiled SSH log pane per selected drone (three in the example). Configuration
+checks do not establish live DDS connectivity or equivalence of uncommitted
+source changes. Partial failures stop the action without rolling back hosts.
+
+Validation commands:
+
+- `.venv/bin/python -m pytest -q tests/test_field_tmux.py tests/test_deploy_cli.py`
+  — 17 passed (initial subset: 14 passed).
+- `python3 docker/field_tmux.py --config docker/field_hosts.example.json preview`
+  — generated real local/SSH pane commands, without executing them.
+- `python3 -m py_compile docker/field_tmux.py` — passed.
+- `git diff --check` — passed.
+
+Deterministic visual: `docs/assets/field_tmux_milestone.svg`, rendered from the
+JSON preview command output using standard-library JSON/HTML escaping. Tests
+cover host selection, quoting, identity/domain checks, confirmation refusal,
+tmux command layout and abort-on-startup-failure. Live tmux attachment, remote
+SSH, Docker execution and hardware flight were not exercised. No GP/controller,
+scheduler, sensing or evaluation equations changed, so no mathematical reference
+update was needed. No numerical behavior changed; hardware behavior remains
+unvalidated. Existing unrelated working-tree edits were preserved.
+
+## SITL field-workflow profile (2026-11-09)
+
+Extended `docker/field_tmux.py` with an explicit SITL backend and added
+`docker/field_hosts.sitl.json`. Updated `docker/FIELD_OPERATIONS.md` and
+`tests/test_field_tmux.py`. Hardware defaults and saved settings are unchanged.
+SITL uses domain 42 by default, one local Compose project per onboard agent,
+and a laptop project containing only central/frame-registry. It shares the
+operator menu, motion confirmations, readiness and timed-mission implementation
+with hardware. Build runs once for the shared local image plus offline smoke.
+No physics, estimator, controller, scheduler, or metric equations changed;
+`docs/mathematical_formulation.md` therefore needs no equation update.
+
+Commands/results:
+
+- `.venv/bin/python -m pytest -q tests/test_field_tmux.py tests/test_deploy_cli.py tests/test_deployment_compose_demo.py`
+  — 22 passed (earlier subset 20 passed).
+- `python3 docker/field_tmux.py --config docker/field_hosts.sitl.json preview`
+  — generated the real per-role local Compose log commands.
+- `python3 -m py_compile docker/field_tmux.py` and `git diff --check` — passed.
+
+`docs/assets/field_tmux_sitl_milestone.svg` deterministically renders those
+preview outputs. Tests verify local transport, isolated project identities,
+explicit scenario/domain/environment, disabled default commands, explicit
+motion, central mission routing, per-agent stop and a single build/smoke pair.
+No live containers or vehicles were started. No numerical regressions are
+expected because simulation mathematics is untouched; live SITL/tmux and
+hardware network behavior remain unvalidated. Local containers reproduce the
+service split, not SSH/radio conditions, clock skew or Jetson performance.
+
+## Confirmed takeoff and synchronized drone panes (2026-11-09)
+
+Added `docker/takeoff_action.py` and `tests/test_takeoff_action.py`; updated
+`docker/field_tmux.py`, `docker/deploy.py`, `tests/test_field_tmux.py`,
+`docker/FIELD_OPERATIONS.md`, and `docs/mathematical_formulation.md`.
+Takeoff is explicit in both hardware/SITL operator menus, reads each running
+agent container's mounted scenario altitude/namespace, presents plans, requires
+`yes`, then executes sequential ROS 2 MULLET Takeoff actions inside those
+containers. The rclpy action client checks acceptance, terminal status and result
+success rather than parsing CLI text. Plan/hash changes abort dispatch. Existing
+images must be rebuilt and agents recreated. Startup never sends takeoff goals.
+Drone panes synchronize input by default, configurable via synchronize_panes.
+
+Validation commands:
+- `.venv/bin/python -m pytest -q tests/test_takeoff_action.py tests/test_field_tmux.py tests/test_deploy_cli.py tests/test_deployment_compose_demo.py` — 27 passed.
+- `python3 -m py_compile docker/field_tmux.py docker/deploy.py docker/takeoff_action.py` — passed.
+- `git diff --check` — passed.
+
+`docs/assets/field_takeoff_milestone.svg` renders actual takeoff_plan outputs
+from the SITL two-obstacle scenario. Tests cover altitude/endpoint selection,
+invalid plans, confirmation refusal, container execution routing, sequential
+failure stopping and synchronized pane defaults. No takeoff actions, Docker
+mutations or flight tests were executed. The existing GP/controller is unchanged;
+new operator flight behavior remains unvalidated live. The documented MULLET
+height reference is relative to takeoff, while the existing MFGP altitude gate
+uses local NED z; no automatic vertical-origin correction is introduced.
+Interruption/disconnection does not guarantee action cancellation. Prior
+successful takeoffs are not rolled back on later failures.
+
+## Separate hardware/SITL recording destinations (2026-11-09)
+
+Changed `docker/field_tmux.py`, `docker/deploy.py`, `docker/compose.yaml`,
+`docker/FIELD_OPERATIONS.md`, `docker/DEPLOYMENT.md`, and the launcher/deploy CLI
+tests. Launcher reports now use mode-specific `sitl_`/`hardware_` prefixes.
+SITL tools explicitly mount `output/sitl`; hardware deploy.py tools explicitly
+mount `output/hardware`, overriding inherited artifact-directory settings.
+Direct Compose/run_sitl.sh retain the existing output/sitl default. Explicit
+user-supplied report filenames are preserved. Existing recordings are not moved.
+
+Validation: `.venv/bin/python -m pytest -q tests/test_field_tmux.py tests/test_deploy_cli.py tests/test_deployment_compose_demo.py`
+— 26 passed; `python3 -m py_compile docker/deploy.py docker/field_tmux.py` and
+`git diff --check` passed. `docs/assets/recording_modes_milestone.svg` renders
+actual artifact() outputs with a deterministic fixed clock. No live Docker
+operations or missions were run. No estimator, controller, scheduler, or metric
+changes; mathematical reference unchanged. No numerical regressions introduced.
+
+## Per-cycle telemetry and offline timing analysis (2026-11-09)
+
+Added `docker/cycle_timing.py`, `docker/plot_cycle_timing.py`,
+`tests/test_cycle_timing.py`, `tests/test_plot_cycle_timing.py`, and
+`examples/plot_cycle_timing_milestone.py`. Updated `docker/ros_agent.py`,
+`docker/ros_central.py`, `docker/ros_readiness.py`, `docker/FIELD_OPERATIONS.md`
+and the mathematical reference. Planner/command/sampling/central timer callbacks
+emit monotonic duration, start interval, expected period, interval excess,
+computation overrun, escaping-exception flag, ROS timestamp, session and sequence.
+Existing event recording captures these packets during check/mission. Offline
+analysis exports per-cycle CSV, JSON statistics (including observed sequence
+gaps) and PNG timing plots. Existing trajectory/video tools are unchanged and
+usage for both hardware/SITL is documented.
+
+Commands/results:
+- `.venv/bin/python -m pytest -q tests/test_cycle_timing.py tests/test_plot_cycle_timing.py tests/test_deployment_onboard_planner.py tests/test_deployment_sitl_readiness.py tests/test_deployment_command_gate.py tests/test_deployment_runtime.py tests/test_central_publication_timing.py tests/test_replay_sitl.py tests/test_timed_mission.py` — 56 passed.
+- `.venv/bin/python -m examples.plot_cycle_timing_milestone` — generated
+  `docs/assets/cycle_timing_milestone.png` from actual timer-wrapper outputs
+  using a deterministic injected clock, explicitly not a hardware benchmark.
+- `python3 -m py_compile docker/cycle_timing.py docker/plot_cycle_timing.py docker/ros_agent.py docker/ros_central.py docker/ros_readiness.py` and `git diff --check` — passed.
+
+No numerical/control/scheduler changes; elapsed runtime adds instrumentation,
+ROS traffic and file I/O overhead not yet benchmarked live. Telemetry is not a
+lossless recorder: bounded queues/network delivery may drop packets, sequence
+gaps expose only interior observed-session losses, and interrupted callbacks
+cannot report completion. Durations exclude timing emission itself. Rebuild
+central/agent images and recreate containers before collecting new recordings.
+Existing recordings cannot recover missing cycle metrics. Existing central
+model-update timing remains available separately in status packets. No live
+Docker/flight operations were performed for this milestone.
+
+## Self-contained interactive browser replay (2026-11-09)
+
+Added `docker/replay_web.py`, `tests/test_replay_web.py` and
+`docs/assets/web_replay_milestone.png`; updated field-operation instructions and
+the mathematical replay reference. The Python exporter generates a standalone
+HTML with embedded data/JavaScript, without a server/build system or upload.
+It reuses MissionReplay validation and provides recorded drone markers/trails,
+scenario obstacles, mean/variance heatmaps, fixed color ranges, pose/field ages,
+play/pause/stop, speed selection, seeking and event stepping. No recorded data
+is interpolated or GP recomputed. Hardware/SITL share the exporter.
+
+Validation:
+- `.venv/bin/python -m pytest -q tests/test_replay_web.py tests/test_replay_sitl.py` — 8 passed.
+- `.venv/bin/python -m docker.replay_web output/sitl/field_mission_20261109T171050_522624Z.json --scenario docker/scenarios/sitl_three_drone_two_obstacles.yaml --output output/replays/mission_replay.html` — exported actual completed mission, approximately 3.9 MB.
+- `python3 -m py_compile docker/replay_web.py`, browser script `node --check`, and `git diff --check` — passed.
+- Headless Chrome opened the export and a temporary control-test copy; seek,
+  next/previous step, play/pause/stop and variance switching passed. Screenshot
+  at 75% of the actual recording saved as the deterministic visual milestone.
+
+The first browser check exposed a collision with window.top that left the map
+blank; renamed it to mapTop, added a global-binding regression check and reran
+browser QA successfully. Initial headless execution was sandbox-blocked; the
+approved escalated run succeeded. One helper mistakenly used host Python without
+NumPy; exporter runs correctly under the documented repository venv.
+No numerical/controller changes or vehicle commands. Local HTML output fulfills
+the requested reusable repository script; recordings were not published to a
+hosted Site. Browser memory grows with retained field/pose samples; no downsample
+or cross-host-clock correction is applied. The recording supplies 2D positions,
+so no 3D trajectory is invented.
+
+## Three-panel browser replay (2026-11-09)
+
+Updated `docker/replay_web.py`, `tests/test_replay_web.py`, field-operation docs
+and mathematical reference. Added simultaneous scenario-ground-truth, posterior
+mean and posterior variance panels with synchronized paths/playback. Truth and
+mean share a fixed red color scale; variance retains its independent teal scale.
+Truth uses the original scenario grid; no estimator/simulation behavior changes.
+Updated `output/replays/mission_replay.html` from the same completed mission.
+
+Validation: `.venv/bin/python -m pytest -q tests/test_replay_web.py tests/test_replay_sitl.py`
+— 9 passed; `node --check /tmp/replay-three.js` passed. Headless Chrome verified
+three populated panels, seek/step/play/pause controls and captured the real-run
+visual `docs/assets/web_replay_three_panels_milestone.png`. Re-export command:
+`.venv/bin/python -m docker.replay_web output/sitl/field_mission_20261109T171050_522624Z.json --scenario docker/scenarios/sitl_three_drone_two_obstacles.yaml --output output/replays/mission_replay.html`.
+`git diff --check` passed. No numerical or flight behavior regressions introduced;
+truth is scenario-generated, not measured hardware ground truth. Panel rasters
+are cached at most once per panel to bound browser raster memory while seeking.
+
+## Optional pre-mission predicted rollout (2026-11-10)
+
+Added preview_state.py, preview_rollout.py, preview_services.py and ros_preview.py
+under docker/, plus tests/test_preview_rollout.py. Updated ROS central/agent
+snapshot endpoints, deploy/field launcher commands, replay prediction metadata
+and labels, tests/test_field_tmux.py, field-operation guide and mathematical
+reference. Preview is optional and never gates mission start. Existing CLI pane
+command preview is now named layout; operator preview performs a prediction.
+
+Snapshots include retained/pending GP data, RNG state, registered HOLD poses and
+aerial HEDAC history. Restored GP predictions must match the captured posterior.
+An isolated ideal-tracking rollout reuses planners/sensing/command constraints;
+no live objects are modified or flight commands published. Snapshot timestamp
+span/session validation and completion-time pose drift checks are included.
+HTML, snapshot/report/events/scenario/validity files distinguish predictions
+from actual flights. Runtime images must be rebuilt/recreated for endpoints.
+
+Validation commands:
+- `.venv/bin/python -m pytest -q tests/test_preview_rollout.py tests/test_field_tmux.py tests/test_deploy_cli.py tests/test_replay_web.py tests/test_replay_sitl.py tests/test_deployment_onboard_planner.py tests/test_deployment_command_gate.py` — 57 passed.
+- `python3 -m py_compile docker/preview_state.py docker/preview_rollout.py docker/preview_services.py docker/ros_preview.py docker/ros_agent.py docker/ros_central.py docker/field_tmux.py docker/deploy.py` — passed.
+- `git diff --check` — passed.
+
+Tests establish deterministic forecasts, snapshot isolation, posterior/history
+restoration, rejection of inconsistent frame sessions, optional laptop-only
+routing, prediction labels and ground HIGH observation -> changed predicted
+aerial command. The initial three test failures came from an illustrative
+non-deployment fixture; corrected to the actual deployed scenario and reran.
+Generated output/previews/example_prediction.html plus snapshot/report/events
+from a deterministic implementation fixture. Its real rollout outputs produced
+docs/assets/preview_rollout_milestone.png. Five simulated seconds took ~0.275 s
+on that small 9x9 fixture; this is not a live/full-budget performance guarantee.
+
+No vehicle commands, container rebuilds/restarts or live snapshot collection
+were executed. Live multi-host ROS endpoints and end-to-end SITL comparison
+remain unvalidated. Timer phases reset; ideal motion/communication differ from
+flight; sequential snapshots are not atomic. Live model/history can continue
+evolving in HOLD. Existing controller mathematics/rates are unchanged, but new
+read-only snapshot serialization adds on-demand overhead. No numerical
+regressions observed in relevant tests.
+
+## Pre-takeoff optional preview (2026-11-10)
+
+Updated docker/preview_services.py, preview_state.py, preview_rollout.py,
+ros_preview.py and replay_web.py; added tests/test_preview_ground.py and updated
+field-operation/math documentation. Preview accepts a fully disarmed/landed IDLE
+team with fresh valid local/global telemetry, using a preview-only WGS84 surface
+common frame anchored to the first scenario vehicle. Airborne registered HOLD
+remains supported; mixed modes and active missions are rejected. Live registration
+and command gates were not changed. No live frame offsets are published.
+
+Missing posterior uses the configured GP prior and uniform interest fallback;
+missing aerial history initializes normally. Retained model/history is reused
+when present. Prediction metadata/browser labels show pre-takeoff/cold-start and
+assumed flight altitudes. Drift checks preserve the original geographic/local
+anchor. The rollout begins at assumed flight altitude and does not model ascent.
+
+Validation commands/results:
+- `.venv/bin/python -m pytest -q tests/test_preview_ground.py tests/test_preview_rollout.py tests/test_field_tmux.py tests/test_deploy_cli.py tests/test_replay_web.py tests/test_replay_sitl.py tests/test_deployment_frame_registry.py tests/test_deployment_command_gate.py` — 60 passed.
+- `python3 -m py_compile docker/preview_services.py docker/preview_state.py docker/preview_rollout.py docker/ros_preview.py docker/replay_web.py` and `git diff --check` — passed.
+- Generated output/previews/pre_takeoff_prediction.html and accompanying snapshot,
+  report/events/scenario from a deterministic cold-state fixture; actual rollout
+  outputs plotted in docs/assets/preview_ground_milestone.png.
+
+Initial cold-start test failed because zero prior mean has zero density mass;
+fixed by the same uniform fallback used by the estimator and reran successfully.
+Tests cover IDLE telemetry validation, stale/GPS/mission rejection, frame
+projection/fixed-anchor movement, cold rollout learning without live mutation,
+and retained airborne preview regressions including ground-to-aerial influence.
+No container/flight operations or live SITL collection were executed. Ground
+GPS uncertainty and aligned-axis assumptions remain; a single snapshot is not
+validated localization. Rebuild/recreate all runtime images before SITL testing.
+
+## Apply shared scenario from laptop (2026-11-10)
+
+Added docker/apply_scenario.py and tests/test_apply_scenario.py; updated
+field_tmux.py, deploy.py, tests/test_deploy_cli.py and FIELD_OPERATIONS.md.
+Hardware apply-scenario stages the laptop's configured scenario on every host,
+validates with existing images, displays altitude/identity changes and full YAML
+diffs, then confirms landed state before stopping all services. It backs up and
+replaces scenario/settings, updates only the saved hash, verifies all hosts and
+force-recreates services with motion disabled. All scenario drones are required.
+SITL shares one YAML and uses the same action for validation/confirmed recreation.
+Existing host identity/domain/image/interface/base-image settings are preserved.
+
+Validation commands: `.venv/bin/python -m pytest -q tests/test_apply_scenario.py tests/test_deploy_cli.py tests/test_field_tmux.py`
+— 30 passed; `python3 -m py_compile docker/apply_scenario.py docker/field_tmux.py docker/deploy.py`
+and `git diff --check` passed. docs/assets/apply_scenario_milestone.svg renders
+real host_operation staging/commit outputs from a temporary local fixture,
+including matching hashes, preserved settings and backups. No live SSH writes,
+Docker mutations or flight actions executed. New launcher support requires
+updated host checkouts but not image rebuilding. No mathematical/control/sensing
+changes; mathematical reference unchanged.
+
+Limitations: operator confirms landed state; this action does not query vehicle
+telemetry. Deployment is sequential, not a distributed transaction. Commit
+failure leaves services stopped and may leave partially applied files; restart
+failure can leave a subset running with motion disabled. Rerun after repairing
+the fault. Backups cannot recover laptop contents overwritten before preparation.
+No numerical regressions observed; live multi-host application remains untested.
+
+
+## 2026-11-12 — Parameter sweep: decoupled range/FOV factors (completed)
+
+- Replaced the coupled `sensing_range` sweep factor by `aerial_range`
+  ($R_a\in\{5,10,R_{full}\}$, $R_g=5$), `ground_range` ($R_g\in\{2.5,5,10\}$,
+  $R_a=10$) and `ground_fov` ($\theta_g\in\{90,180,360\}^\circ$); each level
+  changes one sensor parameter. Plot axis labels now use the archived values
+  ($R_a=\dots$, $R_g=\dots$, $\theta_g=\dots^\circ$) via
+  `parameter_display_label`. Tests were written in the same change before the
+  runs; `tests/test_multifidelity_parameter_sweep.py` 11 passed. Unchanged
+  conditions regenerate byte-equal configs, so their raw archives are reused.
+  Mathematical reference and LaTeX sweep section updated.
+- Nine new 30-episode runs completed into
+  `output/multifidelity_parameter_sweep_sweep` (one background process per
+  factor, `OPENBLAS_NUM_THREADS=1`), no errors. A final `--reuse-raw` pass
+  re-evaluated all 27 conditions and wrote the full 8-factor manifest. Regenerated
+  per-factor plots, `all_parameters__final_{coverage,kl,locational_cost,nlpd,nrmse}`
+  (+ paired effects) and the joint coverage/KL effects (PNG/PDF, vertical and
+  horizontal) with 2000 bootstrap resamples. Not regenerated (stale, still show the
+  old coupled `sensing_range` rows): `all_parameters__coverage_kl_nlpd__*`,
+  `coverage_kl_nrmse__*`, `parameter_sensitivity_table_preview.*`. The old
+  `sensing_range` archives remain on disk but are not in the manifest.
+- Paired effects vs reference (visual read, 95% bootstrap intervals): coverage
+  rises with $\theta_g$ (180: about +0.10, 360: about +0.29) and with $R_g$
+  (10: about +0.15; 2.5: about -0.08); $R_a$ has no visible coverage effect. KL
+  worsens for $R_a=70.7$ (about +0.16, interval excludes 0) and $R_g=2.5$, and
+  improves for $R_g=10$. Coverage is footprint-normalized by the nominal sector
+  area, so FOV/range effects on it are confounded with footprint size.
+- Commands: `.venv/bin/python -m pytest -q tests/test_multifidelity_parameter_sweep.py`
+  (11 passed); `evaluation/run_multifidelity_parameter_sweep.py --factors <f>` for
+  the three new factors, then `--reuse-raw` for all; `evaluation/plot_multifidelity_parameter_sweep_summary.py`
+  per metric and with `--joint-effects` [`--horizontal`].
+
+## 2026-11-12 — Additive-noise mode for the Rudolph/Zhang baselines (code only, not run)
+
+- Added `evaluation/baseline_measurements.py` and an opt-in
+  `measurement_model: noisy` (default `oracle`; legacy behaviour and existing
+  archives unchanged) on `run_egerstedt_comparison`, `run_zhang_comparison` and
+  `--baseline-measurements` on the four-method pipeline. Baseline algorithms and
+  fields are unchanged; the field values they read get additive Gaussian noise,
+  variance 0.04 (aerial/LOW) and 0.001 (ground/HIGH) from the proposed method's
+  config, independent per cell, redrawn every 0.5 s, clipped at zero. The
+  evaluator's `information_regimes` text now reads archive metadata.
+  Documented in `docs/mathematical_formulation.md`.
+- An earlier iteration of this milestone added a kernel-average estimator fed by
+  the proposed method's sample-based sensor; it was removed on request (it
+  altered the baselines beyond adding noise). Nothing from it remains.
+- Tests: new `tests/test_baseline_measurements.py` (7), noisy-mode tests for both
+  runners and the pipeline; 35 passed across the related selection. No
+  production experiment was rerun.
+- Visual summary from the real production scenario:
+  `docs/assets/baseline_noisy_measurements_milestone.png`.
+- Caveats: clipping at zero adds a positive background (about 0.08 for the LOW
+  noise); per-cell iid noise over the whole grid is a different, richer
+  measurement than our robots' 10 footprint samples per event; Rudolph uses its
+  single (HIGH-derived) density with LOW noise for the aerial allocation, not the
+  LOW field.
+
+### Grouped coverage/KL effects figure (2026-11-12)
+
+- Added `plot_parameter_grouped_effects` (+ `paired_effect_rows`,
+  `parameter_level_label`, `parameter_group_label`) and CLI flags
+  `--grouped-effects [--wide] [--exclude FACTOR:LABEL ...]` in
+  `plot_multifidelity_parameter_sweep_summary.py`. Two stacked panels (coverage,
+  KL) share an x-axis grouped by factor with short level labels; all markers are
+  filled (an earlier hollow/filled significance cue was removed on request).
+  Single-column 3.5x3.3 in or `--wide` 7.0x2.7 in. `--exclude` hides
+  non-reference conditions from the figure only (references and unknown labels are
+  rejected). `R_a=full` label also added. Tests added before the code:
+  `tests/test_multifidelity_parameter_sweep.py` 14 passed.
+- Outputs: `plots/all_parameters__coverage_kl__grouped_effects[__wide].{png,pdf}`,
+  generated with `--exclude team_composition:A7_G3 duration:short_10s`. Numbers are
+  the same paired effects as the earlier joint figure (same bootstrap seed and
+  resampling order). Both renders visually inspected. No mathematical changes.
+
+## 2026-11-12 — Noisy-baseline runs completed (30 episodes, 90 s)
+
+- Ran Rudolph limited (`R_a=10`), Rudolph full (`R_a=75`) and Zhang with
+  `--measurement-model noisy` on the existing paired scenario
+  `output/four_method_comparison_90s/multifidelity/raw.npz`; outputs in
+  `output/four_method_comparison_90s_noisy/{egerstedt_lr,egerstedt_full,zhang}/raw.npz`
+  and `evaluated.npz` (evaluated with the unchanged four-method evaluator, 2000
+  bootstrap resamples). Commands:
+  `evaluation/run_egerstedt_comparison.py --scenario ... --output ... [--aerial-sensing-range 75] --measurement-model noisy`
+  and `evaluation/run_zhang_comparison.py ... --config configs/zhang_comparison.yaml --measurement-model noisy`
+  (three parallel processes, about 30 minutes, no errors, all metrics finite).
+  Original oracle archives and the proposed-method archive are untouched; the
+  proposed method's metrics are bit-identical in both evaluations.
+- Mean coverage / locational cost at 60 s (oracle -> noisy): Rudolph full
+  0.852/35.4 -> 0.738/44.4; Rudolph-LR 0.312/250.3 -> 0.251/256.2; Zhang
+  0.768/37.2 -> 0.653/45.3; proposed 0.738/27.0. Time to coverage 0.7: Rudolph full
+  15.6 s -> 18.4 s, Zhang 51.4 s -> not reached within 60 s, proposed 26.4 s.
+  No significance tests were run.
+- Plots and paper text not yet regenerated for the noisy set.
+
+## 2026-11-17 — Deployment retention policy available in simulation
+
+- Change: `src/simulation.py` gains `_retention_settings`, which maps
+  `multifidelity.retention.policy` to estimator settings. `newest` (default, all
+  existing configs) keeps the per-fidelity newest-first spatial window;
+  `paper_epistemic` mirrors `src/core/deployment_estimator.py` (shared
+  `max_total_samples`, zero separation, epistemic filter with
+  `criterion`/`on_full`/`relative_error`/`confidence_z`/`replacement_min_improvement`).
+  New config `configs/baseline_comparison_a3_g7_deployment_retention.yaml`
+  (identical to `baseline_comparison_a3_g7.yaml` except the retention block:
+  $B=1000$, `high_information`, `on_full: information`; still 10 samples per robot
+  per sensing event).
+- Tests (written first, 3 failed before the change): 4 new tests in
+  `tests/test_simulation_scheduling.py` (default unchanged, settings match the
+  deployment estimator, mixed budgets rejected, unknown policy rejected).
+  `pytest tests/test_simulation_scheduling.py tests/test_epistemic_sample_filter.py
+  tests/test_aerial_multifidelity_feedback.py tests/test_ground_multifidelity_feedback.py
+  tests/test_multifidelity_ablation_pipeline.py tests/test_four_method_comparison_pipeline.py
+  tests/test_*estimator*.py tests/test_*retention*.py`: 87 passed, 1 failed.
+  The failure (`test_publication_ablation_config_matches_canonical_protocol`) is
+  pre-existing: it also fails with this change stashed.
+- Smoke run (3 episodes, 90 s, seeds 42-44, `output/deployment_retention_smoke/`,
+  2 min 11 s wall clock): retained samples peak at 620/326/381 (LOW+HIGH) and
+  the budget of 1000 is never reached, so replacement never triggers. Most
+  updates after about 20-30 s reject every new sample as uninformative and keep
+  the previous posterior: only 44/29/30 of the 90 scheduled updates produce a new
+  posterior (last ones at 68/83/86 s).
+  Estimator step including the filter: median 0.26 s, p95 0.83 s, max 2.25 s
+  (update period 1 s). Coverage at 30/60/90 s versus the newest-first archive on
+  the same seeds: new 0.588/0.703/0.703, 0.855/0.861/0.861, 0.767/0.824/0.825;
+  old 0.551/0.787/0.813, 0.707/0.720/0.686, 0.656/0.705/0.719. Full 30-episode run
+  not yet done.
+
+## 2026-11-17 — 60 s baseline comparison with the deployment retention policy
+
+- Runs (30 episodes, 60 s, seeds 42-71, same scenarios as
+  `output/four_method_comparison_90s`): Proposed-LR with
+  `configs/baseline_comparison_a3_g7_deployment_retention.yaml`, Proposed-full
+  with the same file plus aerial `fov_depth` 70.71 (saved as
+  `resolved_full_visibility_config.yaml`). About 14 min each, run in parallel,
+  no errors. Output root `output/four_method_comparison_60s_deployment_retention/`.
+- New utility `evaluation/truncate_comparison_archive.py` (tests first:
+  `tests/test_truncate_comparison_archive.py`, 2 passed) cuts the 90 s noisy
+  baseline archives to 60 s and re-hashes the scenario; the evaluator's pairing
+  check then accepts them against the 60 s proposed archive (fingerprints match).
+  Baseline metrics at 60 s are identical to the earlier evaluation of the 90 s
+  archives. Zhang plans over the remaining horizon, so its truncated archive is
+  the 90 s run observed at 60 s (as in the earlier table), not a 60 s run.
+- `evaluation/plot_full_visibility_locational_cost.py`: new `full_root` argument
+  / `--full-root` (default unchanged). `tests/test_full_visibility_cost_overlay.py`
+  passes.
+- Results at 60 s (mean [95% bootstrap CI]): Proposed-LR E 0.822 [0.805,0.839],
+  L 24.6 [23.2,26.0], mean curve reaches 0.7 at 22.1 s (30/30 episodes);
+  Proposed-full E 0.824 [0.807,0.840], L 24.9 [23.2,26.6], 23.9 s (30/30). Previous
+  newest-first window: LR 0.738/27.0/26.4 s, full 0.719/28.4/32.8 s. Paired change
+  LR new minus old: E +0.084 [0.061,0.107], L -2.4 [-3.1,-1.7]. Baselines
+  unchanged: Rudolph full 0.738/44.4/18.4 s, Rudolph-LR 0.251/256.2/not reached,
+  Zhang 0.653/45.3/not reached.
+- Estimator: retained samples peak median 431, max 620 (budget 1000 never
+  reached, replacement never triggered); median 34.5 of 60 scheduled updates
+  produce a new posterior; estimator step including the filter median 0.30 s,
+  p95 1.17 s, max 3.05 s.
+- Plots: `plots/{coverage_locational_cost_with_full_visibility_60s,locational_cost_with_full_visibility_60s,locational_cost_60s}.{png,pdf}`.
+  Legend citation numbers still read [17]/[18] (old numbering).
+- Follow-up: legend citations changed to Rudolph [18] / Zhang [19] (revised
+  paper numbering) in `evaluation/plot_four_method_comparison.py`,
+  `plot_four_method_trajectories.py`, `plot_full_visibility_locational_cost.py`;
+  expected labels updated in `tests/test_four_method_comparison_pipeline.py`
+  (8 passed with the overlay tests). Overlay figure regenerated. Trajectory
+  figures (60 s, no aerial footprints) regenerated from the new proposed archive
+  and the truncated baselines for episode 21 (closest to the per-method median
+  coverage at 60 s, 0.829/0.261/0.869/0.667) and episode 22 (previous choice,
+  0.861/0.240/0.880/0.666): `plots/trajectories_episode_02{1,2}_60s.{png,pdf}`.
+
+### 2026-11-17 — Ablation figure labels for the paper
+
+- `plot_parameter_grouped_effects` gained `label_scale` (CLI `--label-scale`),
+  which multiplies every font size and enlarges the bottom/left margins so the
+  data panels keep their size. The ground aperture is now labelled
+  $\alpha_g$ (paper notation) instead of $\theta_g$, and the panel labels are
+  $\Delta\mathcal{E}$ and $\Delta$ KL. Plotted data are unchanged.
+- Tests: `tests/test_multifidelity_parameter_sweep.py` (14 passed), including a
+  new check that `label_scale` scales tick and axis-label fonts and rejects
+  non-positive values.
+- Command:
+  `python evaluation/plot_multifidelity_parameter_sweep_summary.py --manifest output/multifidelity_parameter_sweep_sweep/manifest.json --grouped-effects --wide --label-scale 1.6 --exclude duration:short_10s team_composition:A7_G3`
+  → `output/multifidelity_parameter_sweep_sweep/plots/all_parameters__coverage_kl__grouped_effects__wide.{png,pdf}`
+  (7 × 2.88 in).
+
+## 2026-11-18 — Browser scenario editor (SITL-tested offline, not with live ROS)
+
+Added `docker/scenario_editor.py` (pure logic), `docker/scenario_editor_server.py`
+(stdlib HTTP server, inline HTML/SVG page, optional `/mullet/heartbeat`
+subscriber), a `scenario-editor` compose service (`tools` profile, host network,
+runs as the host user) and `bash docker/run_sitl.sh editor`. Tests:
+`tests/test_scenario_editor.py` (16) and `tests/test_deployment_closed_loop_sitl.py`
+(14, deployment-path closed loop and scenario/profile consistency).
+
+The editor changes only `scenario_id`, `map.obstacles.circles` and
+`field.components`; vehicles, estimator, control and time are copied verbatim.
+Coordinates are `[north, east]` in the map frame (first scenario vehicle's local
+NED), drawn East right / North up as in `replay_web`. The field shown is
+`build_scenario(...).high_field`, not a JS re-implementation. Live drone positions
+are the reference vehicle's local pose plus the geodetic offset, identical to
+`preview_services.ground_frame` (test-verified). Save runs `build_scenario`,
+`DeploymentSettings`, `ObstacleFilter` and `validate` for the laptop and every
+vehicle, plus: obstacle centres inside the geofenced map, and no valid
+ground-role drone within obstacle radius + CBF clearance. Files are written with
+exclusive create (never overwritten). Nothing is deployed: use the profile's
+`scenario` path and the existing `apply-scenario` action.
+
+Validation: `.venv/bin/python -m pytest -q tests/test_scenario_editor.py tests/test_deployment_closed_loop_sitl.py`
+— 30 passed. Browser check against a host server with synthetic landed-drone
+heartbeats: rendering, add/drag/delete, drone-collision error disabling Save,
+save, and duplicate-id 409 all behaved as intended; the saved YAML passed
+`validate` for laptop and all drones. Visual summary:
+`docs/assets/scenario_editor_milestone.jpg` (real page output). Full suite: 5
+pre-existing failures unrelated to this change (base-image pin mismatch and four
+simulation/plot tests), not investigated here.
+
+Not yet validated: the container route (`mfgp-deployment:local` needs a rebuild
+to include the new modules) and live heartbeats from MULLET. Airborne drones are
+shown by geodetic projection, not frame-registry registration. No mathematical,
+estimator or control changes; mathematical reference unchanged.
+
+## 2026-11-18 — Mission-start data reset (option B) and preview fix
+
+Problem seen in SITL run `sitl_mission_20261118T172904_385267Z`: sampling starts
+in HOLD after takeoff, so 392 of the 1000-sample budget were retained before the
+mission started. The filter ran on every sample throughout (1906 of 2298
+pre-mission candidates were rejected as redundant). Pre-mission samples still
+pass because the threshold is relative to the spread of a nearly flat early mean,
+and footprint samples land at new random points while hovering.
+
+Change: opt-in `estimator.reset_on_mission_start` (default `false`). Central
+subscribes to `/mfgp/mission_lease`. On the first valid enabled lease of a new
+session it empties both buffers and resets the GP to its prior. It keeps the
+published posterior and version, drops later-arriving samples stamped before the
+start, and reports `mission_data` in `/mfgp/status`. Readiness tolerates empty
+buffers for $2T+1$ s after the reset, because the mission runner re-checks
+readiness after 2 s and would otherwise force HOLD. Enabled in
+`docker/scenarios/my_scenario.yaml` (with `on_full: information`).
+`sitl_three_drone_two_obstacles.yaml` was restored to its committed estimator:
+a test requires it to equal the `..._no_replacement` scenario.
+
+Bug fix found on the way: `preview_state.restore_runtime` disabled the filter
+for the retained-data refit but kept `on_full: information`, which the settings
+validator rejects. Preview was therefore broken for every information-replacement
+scenario, including `sitl_three_drone.yaml`. The temporary refit settings now use
+`on_full: reject`. A regression test fails without the fix.
+
+Files: `src/core/multifidelity_estimator.py`, `src/core/deployment_estimator.py`,
+`docker/mission_lease.py`, `docker/deployment_runtime.py`, `docker/ros_central.py`,
+`docker/deployment_readiness.py`, `docker/preview_state.py`,
+`docker/scenarios/my_scenario.yaml`, `tests/test_mission_data_reset.py` (8 new),
+`tests/test_preview_rollout.py` (1 new), `docs/mathematical_formulation.md`.
+
+Validation: `.venv/bin/python -m pytest -q tests` gave 608 passed and 5 failed.
+The 5 failures were already present before this change (base-image pin, coupled
+config, final plot, ablation config, CLI progress). Visual summary
+`docs/assets/mission_data_reset_milestone.png`: a deterministic offline drive of
+`DeploymentRuntime` with `my_scenario.yaml`, a 60 s hover and then a 120 s mission.
+Without the reset, 256 samples are retained at mission start and the cap is hit
+at about 85 s. With the reset, the mission starts from the 9 samples taken at
+$t_s$ and the cap is hit at about 120 s. The ROS subscription path is not yet
+exercised: it needs an image rebuild and a SITL run.
+
+## Unattended SITL batch runner and per-component timing (2026-11-19)
+
+Goal: run headless MULLET SITL missions without an operator, with 3 ground
+X500s (5 m) and 1 aerial X500 (10 m) on random scenarios. Each run records
+trajectories, the final $f_H$ posterior, locational cost, coverage
+effectiveness, and computation time split per component for the ground-station
+laptop, the ground robots and the aerial robot. Only the multifidelity
+estimator is used, with the parameters of `docker/scenarios/my_scenario2.yaml`.
+
+What changed:
+- `docker/cycle_timing.py`: records also include thread CPU time `cpu_s`. An
+  optional `components` map has an `other` remainder, so the components sum to
+  the callback duration.
+- `src/core/multifidelity_estimator.py`: `last_update_timing` holds the wall
+  durations of retention_filter, hyperparameter_fit, gp_fit, posterior and
+  low_only_projection. The GP mathematics is unchanged. The LOW and
+  discrepancy terms share one joint Cholesky, so the plan's separate f_L and δ
+  fit times cannot be reported. One `gp_fit` band is reported instead.
+- `docker/deployment_runtime.py`: `last_sample_timing` splits sample handling
+  into sensor_emulation and ingest.
+- `docker/ros_central.py`: `central_tick` and the previously untimed
+  `sample_request` callback report these components and their publish time.
+- `docker/ros_readiness.py` and `docker/ros_timed_mission.py`:
+  `--final-target-only` stops logging every posterior target and saves the one
+  held at the HOLD request.
+- `docker/compose*.yaml`: optional `MFGP_BLAS_THREADS`. It is blank by default,
+  which keeps the previous behaviour.
+- New `docker/sitl_batch_scenarios.py` (seeded scenarios plus the MULLET
+  session), `docker/sitl_batch.py` (orchestration and core pinning) and
+  `evaluation/sitl_batch_analysis.py` (metrics and plots).
+- The runner writes `~/mullet_sitl_sim/config/sessions/mfgp_batch.yaml`,
+  because MULLET only accepts configs inside its own repo.
+
+Core pinning on the Core Ultra 7 255H:
+- laptop central: P-cores 0,1
+- frame registry and recorder: core 2
+- robots: one E-core each, 10–13
+- PX4/Gazebo: 3–9 and 14,15
+
+Every container uses one BLAS thread, as in `Dockerfile.hardware`. No Orin NX
+scaling is applied.
+
+Timing coverage was extended after the first smoke run. These callbacks are now
+timed:
+- robot `target_input` (parsing the full-grid target) and `peer_pose`, both
+  counted in the planner band;
+- laptop `status`, `lease` and `frame_registry`.
+
+The `/mullet/heartbeat` callbacks are deliberately not timed; they run at a high
+rate on every node. The flow plot draws whole-container CPU from `docker stats`
+as a reference line, so untimed executor, DDS, heartbeat and instrumentation
+work shows up as the gap. `evaluation/sitl_batch_summary.py` pools runs and is
+called at the end of every batch.
+
+Smoke run v2 (`output/sitl/batch/smoke_3min_v2/seed_0001`, seed 1, 180 s):
+- The mission succeeded and HOLD was confirmed on all 4 vehicles. The run took
+  about 4.5 min: MULLET start 7 s, takeoff 61 s (the first takeoff goal is
+  rejected once, and the automatic retry succeeds), mission 187 s.
+- Recorded start positions match the generated ones within 0.05 m (first run),
+  which checks the Gazebo ENU to map frame mapping.
+- 27,901 timing records fell in the window, with 0 missing sequences in every
+  loop.
+- Coverage: final and time-average locational cost were 85 and 116 m²; final
+  and time-average $E_{\mathrm{cov}}$ were 0.47 and 0.57.
+- The first run with the same seed gave 142 and 151 m², and 0.34 and 0.50. SITL
+  timing and PX4 dynamics are not deterministic, so seeds fix only the
+  scenario.
+- Laptop: 20.02 s of non-emulation compute in 180 s, 11.1% of one core.
+  Retention filter 8.76 s, joint MFGP fit 6.07 s, posterior 3.36 s, publish
+  0.73 s, frame registry 0.26 s, other 0.82 s, ingest 0.04 s, plus 0.73 s of
+  sensor emulation that only exists in SITL.
+- Laptop updates that included a fit (148): p50 67 ms, p95 341 ms, max 349 ms.
+  The cost grows as the retained set approaches the 1000-sample budget.
+- Container CPU: 16.7% for central plus frame registry.
+- Robots, timed: ground about 1.41% and aerial 1.14% of one core. Planner p50
+  is 0.6 ms on the ground robots and 3.2 ms on the aerial robot; target parsing
+  is 0.53 ms per update. Whole-container CPU is 5.4–5.9% per agent, so most robot
+  CPU is ROS executor, DDS and heartbeat work outside the measured callbacks.
+
+Tests: 27 new, in `tests/test_cycle_timing.py` (4),
+`tests/test_central_component_timing.py` (3),
+`tests/test_sitl_batch_scenarios.py` (15) and
+`tests/test_sitl_batch_analysis.py` (5). Full suite: 636 passed and 5 failed.
+The 5 failures are the same ones recorded before this change (base-image pin,
+coupled config, final plot, ablation config, CLI progress).
+
+Visual summary: `docs/assets/sitl_batch_smoke_{run_overview,coverage_metrics,
+timing_cycles}.png` (v2 run). The per-run cumulative flow plot was later
+removed at the user's request; per-cycle time is the quantity of interest.
+
+Update scheduling note: the next update is due one period after the previous
+update completes (`complete_update`). Update attempts are therefore spaced by
+1 s plus the update duration plus up to one 0.1 s tick, a mean of 1.175 s in
+the v2 run. That gives 153 attempts in 180 s; 5 of them filtered every pending
+sample and did no fit, leaving 148 fitted updates.
+
+Commands:
+- `docker compose -f docker/compose.yaml build central`
+- `.venv/bin/python docker/sitl_batch.py --seeds 1 --duration 180 --batch-name smoke_3min_v2`
+- `.venv/bin/python -m pytest -q tests`
+
+### 20-run batch, 300 s (2026-11-19)
+
+Command: `.venv/bin/python docker/sitl_batch.py --seeds $(seq 1 20) --duration 300 --batch-name batch20_300s`.
+- All 20 runs succeeded: missions completed and HOLD was confirmed on all
+  vehicles. The batch took about 2.2 h, about 6.5 min per run.
+- 933,201 timing records were recorded. 168 are missing, all in seed 13: every
+  loop on every node lost about 1.2 s at the same instant, together with a
+  1029 ms update. This looks like a stall of the whole host. Every other run
+  has zero gaps.
+
+Results across runs (mean ± std, with range):
+- Final $E_{\mathrm{cov}}$: 0.44 ± 0.20 (0.02–0.85). Time-average: 0.40 ± 0.14.
+- Final locational cost: 93 ± 57 m² (51–320). Time-average: 129 ± 72 m².
+- Seed 11 is the outlier: E_cov 0.02 and H 320. Its strongest Gaussian was
+  never visited by the aerial robot, so the posterior never found it.
+- Laptop update duration grows over the mission. The mean is about 185 ms at
+  300 s, of which the retention filter is about 95, the joint fit about 55 and
+  the posterior about 30 ms. Per-run update p50 is 112 ± 66 ms and p95 is
+  190 ± 60 ms.
+- Seed 12 sits at about 350 ms from about 100 s to 270 s. The 1 s update period
+  is never violated, because each update is scheduled after the previous one
+  completes.
+- Laptop timed compute is 9.3 ± 3.3% of one core.
+- Robots: ground about 1.55% and aerial 1.17% of one core in timed callbacks,
+  steady over the whole mission. Per-cycle medians: aerial planner 3.2 ms;
+  ground planner, command and target parsing about 0.55–0.6 ms.
+
+Plot fix: the truth panel of `run_overview.png` was transposed (east and north
+swapped). This affected the earlier smoke overviews. The metrics and the error
+panel were correct. The panel is now drawn through `truth_image`, with a unit
+test, and all 20 runs were re-analysed.
+
+The pooled timing figure is now per-cycle with continuous lines, at the user's
+request: mean update duration by component, the total for each run, and robot
+median and 5–95% bands in 5 s bins.
+
+Figures: `docs/assets/sitl_batch20_{timing,coverage}.png`.
+
+Paper figures (2026-11-19):
+- Script: `evaluation/plot_sitl_batch_publication.py`. It writes one PDF per
+  panel, with no titles, sized for one column (3.5×2.5 in, 9–10 pt text).
+- Fonts are embedded as TrueType (`configure_publication_fonts`). `pdffonts`
+  shows CID TrueType only and no Type 3.
+- Seeds 12 (an update-cost outlier at about 350 ms) and 13 (a host stall) are
+  excluded at the user's request.
+- Labels: "Publish target" is merged into "Other", "MFGP fit (joint Cholesky)"
+  becomes "MFGP fit", and the $f_H$ posterior band becomes "Posterior
+  prediction".
+- Output: `output/sitl/batch/batch20_300s/paper_excl_seed_0012_0013/`, which
+  also holds the pooled PNGs and statistics for the same 18 runs.
+
+### Recorder fix and 900 s plateau test (2026-11-19)
+
+Recorder problem:
+- `ReadinessNode.report()` kept every command timestamp and recomputed the
+  gaps over the whole list on each call. The mission runner calls it at about
+  20 Hz, so its cost grew with mission length.
+- In a 900 s run the recorder reached 100% of its core and dropped timing
+  messages: 2312 central ticks were missing in the first `long900_test`
+  seed 1, which was then interrupted.
+- The central fit at a fixed 1000 samples also slowed by about 40%, while
+  CPU time stayed equal to wall time. This points to a lower clock, which the
+  extra package load probably caused (not confirmed).
+- Fix: `docker/deployment_readiness.py::CommandStats` keeps constant-memory
+  statistics, tested equal to the old ones in
+  `tests/test_recorder_command_stats.py`.
+- The 300 s batch was affected less, but its laptop update times are probably
+  about 30–40% too high: the fit at 1000 samples took about 57 ms there against
+  about 41 ms after the fix.
+
+New per-update workload counts:
+- The central tick record now carries `counts`: pending, retained, received,
+  accepted, redundant, capacity_rejected, replaced, replacement_evaluations.
+  They are written to the timing CSV as `count_*` columns.
+- `cpu_clock.jsonl` logs the clock of the central node's cores and the package
+  temperature every 5 s.
+
+`long900_test_v2` (seeds 1, 3, 11, 20; 900 s):
+- 4/4 runs succeeded, with 0 missing records. The recorder used about 22% of a
+  core (75% before the fix).
+- The cap of 1000 samples was reached at 100–141 s.
+- After the cap, total update duration per run was 146 ± 12, 153 ± 16,
+  152 ± 13 and 157 ± 26 ms. The fitted trends are −1.0 to +2.8 ms per 100 s,
+  compared with +12 to +28 in the 300 s batch.
+- Components after the cap: filter about 82 ms, MFGP fit about 42 ms,
+  posterior prediction about 21 ms.
+- The per-update workload after the cap is bounded: 27–33 pending samples and
+  4–24 k replacement evaluations (5th–95th percentile). Filter time correlates
+  only weakly with them (R² = 0.11).
+- The package temperature averaged about 62 °C, with brief peaks of 83–88 °C.
+- Figures: `output/sitl/batch/long900_test_v2/paper/*.pdf`.
+
+### 20-run batch, 900 s, fixed recorder (2026-11-20)
+
+Command: `.venv/bin/python docker/sitl_batch.py --seeds $(seq 1 20) --duration 900 --batch-name batch20_900s`.
+The batch ran overnight, about 6 h, and started from scratch.
+
+Recording:
+- All 20 runs succeeded.
+- Every run has 0 missing timing records.
+- The recorder used 20–23% of a core in every run.
+
+Coverage across runs (mean ± std, with range):
+- Final $E_{\mathrm{cov}}$: 0.53 ± 0.16 (0.27–0.78). Time-average: 0.45 ± 0.13.
+- Final locational cost: 74 ± 17 m² (53–109). Time-average: 89 ± 18 m².
+
+Plateau after the sample cap:
+- 19 of the 20 runs reached the 1000-sample cap, at 186 s on average (range
+  80–444 s). Seed 14 ended at 964 retained samples.
+- After the cap, total update duration was 143 ± 7 ms per run: filter
+  78 ms, MFGP fit 40 ms, posterior prediction 20 ms.
+- Per-run trends after the cap range from −7.4 to +0.9 ms per 100 s, with a
+  mean of −2.5. The first 200 s after the cap average 148.5 ms and t ≥ 700 s
+  averages 135.9 ms.
+- Per-run update p50 was 131 ± 27 ms and p95 was 153 ± 15 ms. The largest
+  single update was 340 ms.
+- Laptop timed compute was 9.6 ± 2.2% of one core.
+
+Robots, timed: each ground robot used about 1.47% of one core and the aerial
+robot about 1.11%. Per-cycle durations are flat over all 900 s.
+
+Paper PDFs: `output/sitl/batch/batch20_900s/paper/*.pdf`, all fonts CID
+TrueType. They supersede the 300 s timing figures, which the recorder
+artifact affected.

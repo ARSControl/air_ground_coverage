@@ -585,19 +585,36 @@ $$
 \text{ with only factor }f\text{ replaced by level }l.
 $$
 
-The six implemented factors are environment dimensions, mixed aerial/ground
-composition, step-count duration, circular-obstacle count/radius, paired
-aerial/ground sensing range, and matched LOW/HIGH measurement-noise variance.
+The eight implemented factors are environment dimensions, mixed aerial/ground
+composition, step-count duration, circular-obstacle count/radius, aerial
+sensing range $R_a$, ground sensing range $R_g$, ground field-of-view angle
+$\theta_g$, and matched LOW/HIGH measurement-noise variance. The range and FOV
+factors are decoupled: a level of one of them changes only its own sensor
+parameter (`aerial.sensor.fov_depth`, `ground.sensor.fov_depth`, or
+`ground.sensor.fov_degrees`) and every other sensor parameter keeps its
+reference value. The reference values are $R_a=10$, $R_g=5$, $\theta_g=90^\circ$;
+the implemented levels are $R_a\in\{5,10,R_{\mathrm{full}}\}$,
+$R_g\in\{2.5,5,10\}$ and $\theta_g\in\{90^\circ,180^\circ,360^\circ\}$. The
+earlier coupled `sensing_range` factor, which scaled $R_a$ and $R_g$ together
+(and set both to $R_{\mathrm{full}}$ at its largest level), has been removed.
+Aerial sensors are already omnidirectional ($360^\circ$) and are not swept.
+For a ground FOV $\theta_g$ and range $R_g$ the evaluated nominal sector
+footprint is $\tfrac12\theta_g R_g^2$ per robot (in radians), so coverage
+normalization changes with both factors; $\theta_g=360^\circ$ gives a
+$4\times$ larger footprint than $90^\circ$ at equal $R_g$, and FOV and range
+effects on coverage are therefore not separable by this plot alone.
+Axis labels are generated from the archived resolved values (for example
+$R_a=5$, $R_g=2.5$, $\theta_g=180^\circ$), not from the level names.
 All factors require exactly one declared reference level. Episode $e$ uses the
 same base seed $s_e=s_0+e$ at every level; a factor intentionally changes the
 scenario arrays implied by that factor, while all other resolved inputs remain
 equal apart from condition-identification metadata.
 
-For active map dimensions $(H,W)$, the special full-environment range resolves
-both sensor radii to
+For active map dimensions $(H,W)$, the special full-environment aerial range
+resolves $R_a$ (the ground radius stays at its reference value) to
 
 $$
-R_A=R_G=R_{\mathrm{full}}=\sqrt{H^2+W^2}.
+R_a=R_{\mathrm{full}}=\sqrt{H^2+W^2}.
 $$
 
 This is at least the diagonal between any two admissible map coordinates. LOS
@@ -1117,6 +1134,12 @@ values use state $K$; time averages use trapezoidal integration over the full
 `evaluation/run_four_method_comparison_pipeline.py`.
 # Shared-reference registration of aligned local frames
 
+The deployed ROS registry selects $r$ as the first vehicle in the shared
+scenario `vehicles` list, via `FrameRegistry.from_manifest` in
+`docker/deployment_frame_registry.py`, called by `docker/ros_frame_registry.py`.
+Renaming IDs preserves this selection by order; reordering vehicles changes
+the map reference and requires reviewing map registration on every host.
+
 The standalone deployment registration helper assumes aligned horizontal NED
 axes and simultaneous, finite local positions $p_i$ and shared-reference
 positions $g_i$. For reference vehicle $r$, it computes
@@ -1154,6 +1177,56 @@ vehicle's unchanged horizontal reset counter. A counter change invalidates a
 subsequent match. The caller is responsible for paired-source synchronization,
 clock domains, axis alignment, absolute localization accuracy and reset-counter
 validity; stationarity is not an accuracy guarantee.
+
+## Implemented noisy-measurement mode for the Rudolph and Zhang baselines
+
+By default (`measurement_model: oracle`) the two baselines read noise-free
+ground-truth fields: Rudolph uses the normalized truth density, Zhang uses the
+LOW field $f_L$ and the HIGH field $f_H$. The opt-in mode
+`measurement_model: noisy` leaves every baseline algorithm, field and information
+structure unchanged and only perturbs the values they read.
+
+**Implemented noise.** For fidelity $\ell\in\{L,H\}$ the baseline reads, on every
+query-grid cell $q$,
+
+$$
+\tilde f_\ell(q)=\max\!\big(f_\ell(q)+\varepsilon_\ell(q),\,0\big),\qquad
+\varepsilon_\ell(q)\sim\mathcal N(0,\sigma_\ell^2)\ \text{i.i.d. over cells},
+$$
+
+with the proposed method's archived variances $\sigma_L^2=0.04$ and
+$\sigma_H^2=0.001$. A new realization is drawn at each sensing event of the
+proposed method (steps with $k\bmod\mathrm{round}(\Delta_\ell/\Delta t)=0$,
+including $k=0$, with $\Delta_L=\Delta_H=0.5\ \mathrm{s}$) and held between
+events. Clipping at zero keeps the field a valid density; it raises the mean of
+near-zero cells by about $\sigma_\ell/\sqrt{2\pi}$ per unmasked cell, so the
+noisy field has a positive background. LOW and HIGH use independent random
+streams seeded from the episode seed. No estimator is added and no sensing
+footprint is applied to the noise: the baselines' own range masks still decide
+which cells they use.
+
+**Zhang.** `ZhangSimulation.low_field` $=\tilde f_L$ (resampled LOW field) and
+`.high_field` $=\tilde f_H$.
+
+**Rudolph.** The method reads a single density, which is the normalized
+$\max(f_H,0)\mathbf 1_{\mathrm{free}}$. In noisy mode the aerial-cell mass
+$\Phi_j$ in the allocation law uses the normalized $\tilde f$ with aerial
+($\sigma_L^2$) noise, and the ground range-limited Lloyd centroids use the same
+underlying field with ground ($\sigma_H^2$) noise; the aerial Lloyd step is
+unchanged (uniform density). Rudolph therefore does not receive the LOW field.
+
+Reported locational cost and coverage are always computed from the hidden truth,
+so metrics are unchanged. Archives record `measurement_model`, the noise
+variances and periods, and `known_truth_density` (Rudolph) or
+`known_truth_fields` (Zhang) $=$ false. Archives produced before this mode
+existed have no `measurement_model` key and are interpreted as `oracle`.
+
+Equation-to-code map: `evaluation/baseline_measurements.py`
+(`NoisyFieldMeasurement`, `settings_from_resolved_configs`, `sensing_due`);
+`evaluation/run_egerstedt_comparison.py` and `evaluation/run_zhang_comparison.py`
+(`--measurement-model`); `evaluation/run_four_method_comparison_pipeline.py`
+(`--baseline-measurements`); `evaluation/evaluate_four_method_comparison.py`
+(`information_regimes` text derived from archive metadata).
 
 ## Prototype unicycle circular-obstacle CBF speed filter
 
@@ -1228,6 +1301,31 @@ in-memory semantics, not a clock synchronization or ROS transport guarantee.
 The adapter's `aerial_target` delegates to the existing `build_aerial_target`
 using posterior density and variance with default interest weight $1$ and
 uncertainty weight $0.25$. It does not yet drive a coverage controller.
+
+**Mission data window (optional).** With `estimator.reset_on_mission_start:
+true`, the central runtime watches `/mfgp/mission_lease`. The first lease with a
+new session that is enabled, fresh and covers the whole team defines the
+mission start $t_s$ (central clock at receipt). At $t_s$ the retained and pending
+LOW/HIGH sets are emptied, the filter counters are zeroed and the GP returns to
+its prior with unchanged hyperparameters. The training data at a later update
+time $t$ are therefore
+
+$$
+\mathcal D_t=\{(q_k,y_k,\ell_k):\ t_s\le\tau_k\le t\},
+$$
+
+where $\tau_k$ is the observation timestamp and $\ell_k$ its fidelity. Batches
+with $\tau_k<t_s$ that arrive after the reset are dropped. The admission filter,
+shared cap and replacement then act on $\mathcal D_t$ exactly as before. The
+previously published posterior and its version are kept until the first update
+after $t_s$, which is at most one update period later. The readiness check accepts
+empty buffers for $2T+1$ seconds after $t_s$, provided a posterior has been
+published. Implementation: `CentralAsynchronousEstimator.reset_data`
+(`src/core/multifidelity_estimator.py`), `DeploymentEstimator.reset_data`
+(`src/core/deployment_estimator.py`), `DeploymentRuntime.start_mission` and
+`mission_lease.mission_session` (`docker/`), and the `mission_warmup` term in
+`docker/deployment_readiness.py`. The default is `false`, which keeps all
+samples from the first HOLD sample onward.
 
 The ROS agent sampling path schedules requests at the sensor period specified
 in the manifest. With a currently published offset $t_i$ it transforms heartbeat local
@@ -1889,3 +1987,295 @@ applies it within existing acceptance gates; `docker/ros_agent.py::_command`
 invokes it per command tick. `examples/plot_sitl_obstacle_cbf_milestone.py` uses
 real Lloyd proposals with fixed truth-weighted centroids for ideal-tracking
 comparison, not a recorded flight or an estimator benchmark.
+
+### Aerial-only full-visibility comparison protocol
+
+The corrected 60-second A3/G7 comparison changes only the proposed method's
+LOW/aerial sensing radius to $R_A=\sqrt{50^2+50^2}$, with 360-degree FOV.
+The HIGH/ground radius remains $R_G=5$ for every condition. The integration
+step is $\Delta t=0.1$ s (600 steps), with seeds 42 through 71. Existing
+90-second baseline histories are restricted to $0\le t\le60$ without
+interpolation or extrapolation. Truth fields, grids, weights and initial states
+must match exactly. Coverage and locational-cost equations remain unchanged.
+The earlier separate full A+G experiment, which enlarged both radii, is not
+this comparison. Equation-to-code/protocol map:
+`output/aerial_full_visibility_comparison_60s/resolved_config.yaml`;
+`evaluation/run_multifidelity_comparison.py`;
+`evaluation/multifidelity_parameter_sweep.py:evaluate_parameter_condition`;
+`evaluation/plot_full_visibility_locational_cost.py`.
+
+### Operator-requested deployment takeoff
+
+The field launcher (hardware and SITL) reads each selected vehicle's configured
+`altitude_m` from the running agent's mounted scenario and, only after explicit
+operator confirmation, sends the existing MULLET ROS 2 Takeoff action. The exact
+client goal is
+
+$$
+h_i^{\mathrm{goal}} = \mathrm{altitude\_m}_i > 0,
+\qquad \mathrm{use\_current\_yaw}=\mathrm{true}.
+$$
+
+`yaw_rad` is set to zero but ignored by this goal mode. The client rejects
+nonfinite/nonpositive heights. MULLET applies its own altitude limits and flight
+state checks. MULLET defines the height relative to the takeoff point: its NED
+vertical target is $z_i^{\mathrm{goal}}=z_i^{\mathrm{takeoff}}-h_i^{\mathrm{goal}}$.
+The existing deployment altitude check remains
+$| -z_i-\mathrm{altitude\_m}_i|\leq\epsilon_h$; this assumes a consistent local
+vertical origin, and the launcher adds no offset correction. No new ascent
+controller or integration scheme is implemented here.
+
+Goals are sent sequentially, with the next vehicle attempted only after ROS
+status `SUCCEEDED` and `result.success` are both true. Failure stops remaining
+requests; prior takeoffs are not undone. The client checks the scenario hash and
+full plan against the operator-confirmed values before dispatch. This operation
+is separate from coverage motion enablement and mission start.
+
+Equation-to-code map: `docker/takeoff_action.py::takeoff_plan` selects and validates
+heights/endpoints; `execute` constructs and checks the ROS action;
+`docker/field_tmux.py::operate` handles confirmation/sequencing;
+`docker/ros_agent.py::_altitude_ok` retains the deployment altitude check.
+
+### Recorded deployment callback timing
+
+For callback cycle $k$ of a particular process-session/loop, let $s_k$ and $e_k$
+be local monotonic-clock readings at callback entry and exit, and $T$ the existing
+configured timer period. Instrumentation records the implemented quantities
+
+$$
+d_k=e_k-s_k,\qquad I_k=s_k-s_{k-1},\qquad
+E_k=\max(0,I_k-T),\qquad C_k=\mathbf{1}[d_k>T].
+$$
+
+The first interval/excess is null. Timing emission occurs after $e_k$ and is
+excluded from $d_k$, but its overhead may affect later $I_k$. These are measured
+callback durations and start intervals, not an ideal scheduler's release times
+or absolute deadline lateness. No timer periods or control equations change.
+A ROS-time entry timestamp supports alignment, while a unique session ID and
+sequence number distinguish restarts. Exceptions escaping the callback set a
+failure flag; early returns and internally handled errors still complete cycles.
+
+Offline statistics use NumPy's default linear percentiles for p50, p95 and p99,
+plus arithmetic means and maxima, grouped by vehicle/loop after deduplicating
+(session, sequence). Observed internal missing-cycle count per session is
+$\max(k)-\min(k)+1-|\{k\}|$; this excludes unobserved prefixes/suffixes. Interval
+overrun count uses $\mathbf{1}[I_k>T]$ with no jitter tolerance. Cross-host clocks
+are not used to calculate local durations.
+
+Equation-to-code map: `docker/cycle_timing.py::CycleTimer.wrap` measures cycles;
+`docker/ros_agent.py::_timed` instruments planner/command/sampling;
+`docker/ros_central.py` instruments central_tick; `docker/ros_readiness.py`
+records cycle_timing packets; `docker/plot_cycle_timing.py::summarize` computes
+statistics and `render` plots durations/intervals against timer periods.
+
+#### Per-component decomposition and unattended SITL batches (2026-11-19)
+
+Each cycle record now also carries the callback's thread CPU time
+$c_k=\tau_{\mathrm{cpu}}(e_k)-\tau_{\mathrm{cpu}}(s_k)$ and, when the callback
+reports named components, their wall durations $d_k^{(m)}$ (each measured with
+the same monotonic clock inside the callback) plus the unattributed remainder
+
+$$
+d_k^{(\mathrm{other})}=\max\!\Big(0,\;d_k-\sum_{m} d_k^{(m)}\Big),
+$$
+
+so that $\sum_m d_k^{(m)}+d_k^{(\mathrm{other})}=d_k$ whenever the remainder is
+nonnegative. Component sets:
+
+* `central/central_tick` (10 Hz): `retention_filter` (sample selection and
+  information-based replacement scoring), `hyperparameter_fit` (disabled in the
+  deployed scenarios), `gp_fit` (one joint AR(1) covariance assembly, Cholesky
+  factorization and triangular solves; the LOW and discrepancy contributions are
+  factorized together and cannot be timed separately), `posterior`
+  ($\mu_H,\sigma_H^2$ on the query grid, density normalization and the
+  replacement verification), `publish` (JSON serialization and publication of
+  the cached and new targets); the aerial target $\phi_A$, packet building and
+  status publication fall into `other`.
+* `central/sample_request` (event driven): `sensor_emulation` (the SITL read of
+  the hidden truth, which has no counterpart on real robots and is excluded
+  from real-compute totals), `ingest` (`submit_batch`), `publish` (response).
+* Robot loops are not decomposed: per robot, `planner` and `command` (which
+  contains the obstacle CBF filter) are reported together as *planner*, and
+  `sampling` is reported as *sampling*.
+
+For a host with records $r$ in the mission window $[t_s,t_h]$ (start and HOLD
+request), band $b$ collects contributions $x_r^{(b)}$ (component durations or,
+for robot loops, whole $d_r$). The reported mean single-core utilization of a
+host is $\sum_{r,b} x_r^{(b)}/(t_h-t_s)$ over bands that are not SITL-only.
+
+Plotted quantities are per cycle. For run $n$, let $u_{n,1}<\dots<u_{n,K_n}$ be
+the start times of central ticks that ran an MFGP fit, with component durations
+$d^{(m)}_{n,k}$. The pooled laptop curve on the 1 s grid $\tau$ is the
+piecewise-linear interpolant
+$\tilde d^{(m)}_n(\tau)=\operatorname{interp}(\tau;\,u_{n,k},d^{(m)}_{n,k})$
+(held constant outside $[u_{n,1},u_{n,K_n}]$), averaged over runs and stacked
+over $m$. For robot loop $\ell$, records from all runs and vehicles of a role
+are pooled into 5 s bins of mission time, and the median and the 5th and 95th
+percentiles of $d_r$ are drawn per bin. Updates are spaced by
+$T+d_k+\delta_k$ with $T=1$ s and $\delta_k\in[0,0.1)$ s of tick alignment,
+because `complete_update` schedules the next update one period after
+completion.
+
+These are wall durations inside measured
+callbacks, measured on the SITL laptop with each container pinned to dedicated
+cores (`docker/sitl_batch.py::CPUSETS`) and one BLAS thread, as in
+`Dockerfile.hardware`; ROS executor and DDS work outside callbacks is not
+included. No Orin-NX scaling is applied.
+
+Coverage metrics of a batch run use the recorded map-frame ground poses
+$(p_i,\psi_i)$ held zero-order on a 1 s grid $t_k=t_s+k$, the truth $f_H$ on
+the $1\,\mathrm{m}$ scenario grid with obstacle cells removed and normalized,
+$\phi_j=f_H(q_j)\mathbf 1_{\mathrm{free}}(q_j)/\sum_l f_H(q_l)\mathbf
+1_{\mathrm{free}}(q_l)w_l$, $w_j=1\,\mathrm{m}^2$, and
+
+$$
+H(t_k)=\sum_j \min_{i\in\mathcal G}\|q_j-p_i(t_k)\|^2\phi_j w_j,
+\qquad
+E_{\mathrm{cov}}(t_k)=\frac{\min\big(M_{\mathrm{vis}}(t_k),M_\star(A_B)\big)}{M_\star(A_B)},
+$$
+
+with $M_{\mathrm{vis}}$ the truth mass in the union of the ground cones
+($90^\circ$, $5\,\mathrm{m}$, heading $\psi_i$ as NED yaw) and $M_\star$ the
+fixed-area oracle defined above. The clip only guards the discrete grid case
+in which the sector union slightly exceeds the relaxed oracle. The final
+posterior is the last `/mfgp/aerial_target` packet held when HOLD is
+requested (21×21 query grid); intermediate targets are not logged
+(`ros_timed_mission --final-target-only`).
+
+Random batch scenarios (`docker/sitl_batch_scenarios.py::generate`) draw, in a
+$60\times60\,\mathrm{m}$ domain, 0–3 circular obstacles (radius
+$\mathcal U[1.5,3.5]$, pairwise gap $\ge3$ m), 2–4 Gaussian components (centers
+$\mathcal U[6,54]^2$, $\sigma\sim\mathcal U[3.5,7]$, amplitude
+$\mathcal U[0.5,1]$) and four start points (margin 5 m, obstacle clearance
+$r+3$ m, spacing $\ge4$ m); all are then shifted so that `uav_1`'s start, the
+map reference, is the origin. Estimator, sensor and control parameters are
+those of the base scenario (`my_scenario2.yaml`).
+
+Equation-to-code map: `docker/cycle_timing.py::CycleTimer` ($c_k$,
+components, remainder); `src/core/multifidelity_estimator.py::
+CentralAsynchronousEstimator.update` (`last_update_timing`);
+`docker/deployment_runtime.py::DeploymentRuntime.sample`
+(`last_sample_timing`); `docker/ros_central.py` (attribution);
+`evaluation/sitl_batch_analysis.py::{band_contributions,
+coverage_metrics,timing_summary,truth_image}`;
+`evaluation/sitl_batch_summary.py::{update_series,binned_quantiles}`; `docker/sitl_batch.py` (orchestration and
+pinning).
+
+### Interactive browser replay discretization
+
+The browser exporter reuses `MissionReplay` validation and indexes recorded
+poses and HIGH fields by recorder reception offsets $t_j$. At seek time $t$,
+each stream displays the packet with index
+
+$$
+j(t)=\max\{j:t_j\leq t\}.
+$$
+
+A stream is absent before its first packet. No interpolation, new estimator
+update or dynamics integration is performed. Trails connect recorded samples
+up to $j(t)$; stepping selects the preceding/following distinct pose/field
+reception time from the union of those streams and recording endpoints.
+North maps upward and east rightward with equal spatial scale. Heatmap cells
+use recorded query coordinates, with cell width/height set by the minimum
+positive spacing of the corresponding coordinate axis. Truth and mean colors share a red scale using the
+minimum/maximum over both the scenario HIGH truth and recorded HIGH means; variance colors
+span zero to the maximum recorded variance. This global visual scale does not
+alter the displayed posterior values or feed information back into control.
+
+Equation-to-code map: `docker/replay_web.py::payload` exports the validated
+streams and fixed ranges; the embedded browser `upper`, `stepIndex` and `draw`
+functions implement selection, event stepping and top-down rendering.
+
+The browser truth panel exports `scenario.high_field` on the original north/east
+grid (row=east, column=north), reconstructed offline from the verified scenario.
+It is static and never sent to the estimator. Truth, mean and variance panels
+share one playback time and the same recorded trajectory overlays.
+
+### Optional snapshot-based ideal-tracking forecast
+
+`docker/preview_state.py` exports retained/pending GP observations, sensor RNG
+states, common-frame poses and aerial heat/coverage/local-cooling arrays. A new
+central runtime refits all retained observations without reapplying admission;
+its HIGH mean/variance must match the captured target (`rtol=1e-7`, `atol=1e-9`).
+Original retention/filter settings then resume, pending observations are queued,
+and planner/sensor states are restored. Live objects are never mutated.
+
+`docker/preview_rollout.py::rollout` uses deployed planners and command acceptance
+with ideal mission/registration and no lease requirement. For accepted velocity
+$v_{i,k}$ the implemented motion law is
+
+$$
+q_{i,k+1}=q_{i,k}+\Delta t_k v_{i,k},\qquad
+\Delta t_k=\min(\Delta t,T_{\mathrm{end}}-t_k).
+$$
+
+Rejected commands use zero velocity; heading proposals apply immediately. The
+base step is the minimum of command period, planner period, 0.1 s, and sensor
+periods. Periodic tasks execute on the first integration tick at/after their due
+time, with phases reset to the snapshot origin. Positions are recorded, then
+sensing, central updates, planning and command filtering execute in that order.
+The central poll is 0.1 s; the existing estimator update period still applies.
+Numerical fit time does not advance simulated time. No PX4 dynamics, acceleration,
+network delay or localization error is modeled. Altitudes remain fixed.
+
+Snapshot collection is sequential and limited to a five-second timestamp span;
+all agents must be in HOLD with fresh registered poses and one common frame
+session. Completion-time validity checks compare scenario/session and require
+$\|q_i^{\mathrm{after}}-q_i^{\mathrm{snapshot}}\|\leq0.5$ m. This is diagnostic,
+not a mission prerequisite or flight clearance. Prediction outputs explicitly
+carry prediction=true and never replace recorded experiment data.
+
+Equation-to-code map: preview_state central_state/restore_runtime/restore_planner;
+preview_services read-only ROS endpoints; ros_preview collect/drift;
+preview_rollout rollout/save_prediction; field_tmux operate('preview').
+
+### Preview-only ground-frame and cold-start extension
+
+Ground preview accepts fresh local/global telemetry from disarmed, landed IDLE
+vehicles; the whole team must use ground telemetry or live HOLD registration.
+For the first scenario vehicle $r$, let $g_r$ be its WGS84 surface position and
+$q_r^{local}$ its local north/east coordinates. Starting positions are
+
+$$
+q_i^{preview}=q_r^{local}+\operatorname{NE}_{g_r}(g_i-g_r).
+$$
+
+The implemented projection is `geodetic_to_local_ne` with both altitudes set to
+zero, matching the live registry's surface approximation and aligned-NED
+assumption. This single-snapshot frame is labelled preview-ground, never
+published as a live offset. Completion drift uses the original fixed $g_r$ and
+$q_r^{local}$ so reference movement does not redefine the comparison frame.
+
+Without a posterior, `prior_target` evaluates the configured unconditioned HIGH
+GP: mean zero and covariance $\rho^2 k_L+k_\delta$. The existing positive-part
+transform uses a uniform weighted-density fallback when mean mass is zero;
+the existing interest/uncertainty transform produces the aerial target. Version
+zero denotes this prior. Future simulated observations fit the isolated GP in
+the usual way. Missing HEDAC history is initialized by its existing constructor.
+The forecast assumes configured flight altitudes at the captured planar starts;
+no ascent dynamics or ground sensing substitution is introduced.
+
+Code map: `preview_services.agent_snapshot` validates ground/HOLD states;
+`ground_frame` constructs the temporary frame; `ros_preview.collect` carries
+its fixed anchor; `preview_state.prior_target` handles cold initialization;
+`preview_rollout` records initialization, pre-takeoff flag and assumed altitudes.
+Live registration, readiness and command gates are unchanged.
+
+
+### Simulation access to the deployment retention policy (2026-11-17)
+
+`build_multifidelity_coordinator` (`src/simulation.py::_retention_settings`) now
+reads `multifidelity.retention.policy`. The default `newest` is unchanged: per
+fidelity, pending and retained samples are scanned newest first, a sample is kept
+only if its distance to every kept same-fidelity sample is at least
+$d_{\min}$ ($0.25$ LOW, $0.10$ HIGH in the comparison configs), and scanning stops
+at the per-fidelity cap $B_L$ or $B_H$. With caps $B_L+B_H=400$ and $sN$ new
+samples per sensing event, this acts as a sliding window over the most recent
+samples. `policy: paper_epistemic` builds exactly the deployment estimator
+settings: shared budget $B$ (`max_total_samples`), $d_{\min}=0$, HIGH-information
+admission with the same threshold $e\,\operatorname{ptp}(\mu_H)/z$, and the
+configured `on_full` rule. Mixing a shared budget with per-fidelity budgets is
+rejected. The equations of the filter and of the replacement step are the ones
+documented above; no mathematical change. Configuration:
+`configs/baseline_comparison_a3_g7_deployment_retention.yaml` ($B=1000$,
+`on_full: information`, $s=10$).

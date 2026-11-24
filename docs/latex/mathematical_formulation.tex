@@ -253,7 +253,20 @@ r \\
 \end{equation}
 
 
-The square root makes sample locations uniform with respect to area inside the sector because the polar area element is $r\,dr\,d\alpha$. Out-of-bounds draws are resampled up to the configured attempt limit. There is no sampling-mode parameter or alternative fixed-ray branch in the production sensor.
+The square root makes sample locations uniform with respect to area inside the sector because the polar area element is $r\,dr\,d\alpha$. Let $M^G$ be the shared ground occupancy raster. An occupied raster cell $(y,x)$ represents the closed unit square centred at $(x,y)$, and the implemented visibility predicate is
+
+
+\begin{equation}
+\operatorname{LOS}_{M^G}(\mathbf p,\mathbf q)
+=
+\mathbf 1\!\left[
+[\mathbf p,\mathbf q]
+\text{ intersects no occupied closed cell square}
+\right].
+\end{equation}
+
+
+Thus boundary or tangent contact is conservatively occluded. A proposed observation is accepted only when it is in bounds and $\operatorname{LOS}_{M^G}(\mathbf p,\mathbf q)=1$. Out-of-bounds and occluded draws are rejected before sensor noise is generated and are resampled up to the configured attempt limit. Exhausting the limit produces no observation for that opportunity, so an event can return fewer than the configured count. The same 2-D occupancy raster is applied to LOW aerial and HIGH ground sensing; obstacles therefore occlude aerial sensing even though the aerial motion map permits overflight. There is no obstacle-height model, sampling-mode parameter, or alternative fixed-ray branch in the production sensor.
 
 
 \section{Autoregressive multi-fidelity Gaussian process}
@@ -1608,7 +1621,83 @@ realized kernel parameters.
 For the publication protocol, $B=400$ and the LOW/HIGH caps are $(400,1)$,
 $(80,320)$, and $(1,400)$ for A10/G0, A2/G8, and A0/G10. With ten samples per
 robot every $0.5$ s, each composition submits 100 observations per event:
-4000 over the easy/long mission and 2000 over the hard/short mission.
+the sole publication scenario lasts 30 s, contains 60 events, and submits
+6000 observations per episode.
+
+
+\subsection{Proposed-method one-factor parameter sensitivity study}
+
+
+Let $\boldsymbol\eta_0$ denote the frozen reference configuration and
+$\eta_{f,l}$ level $l$ of factor $f$. The implemented reviewer-sensitivity
+condition is
+
+
+\begin{equation}
+\boldsymbol\eta_{f,l}
+=
+\boldsymbol\eta_0
+\text{ with only factor }f\text{ replaced by level }l.
+\end{equation}
+
+
+The eight factors are environment dimensions, mixed aerial/ground composition,
+step-count duration, circular-obstacle count/radius, aerial sensing range $R_a$,
+ground sensing range $R_g$, ground field-of-view angle $\theta_g$, and matched
+LOW/HIGH measurement-noise variance. The range and FOV factors are decoupled:
+each level changes only its own sensor parameter (reference $R_a=10$, $R_g=5$,
+$\theta_g=90^\circ$). Every factor
+declares exactly one reference level, and episode $e$ uses seed $s_e=s_0+e$ at
+every level. For active map dimensions $(H,W)$, the full-environment aerial range is
+
+
+\begin{equation}
+R_a=R_{\mathrm{full}}=\sqrt{H^2+W^2}.
+\end{equation}
+
+
+LOS occlusion remains active at this level. For obstacle count $K_o$ and radius
+$R_o$, the archived nominal density proxy is
+
+
+\begin{equation}
+d_o=\frac{K_o\pi R_o^2}{HW},
+\end{equation}
+
+
+while the saved raster is authoritative. For a mixed composition $(N_A,N_G)$
+and fixed retention budget $B$, the resolved caps are
+
+
+\begin{equation}
+B_L=\max\!\left(1,\operatorname{round}\left(B\frac{N_A}{N_A+N_G}\right)\right),
+\qquad
+B_H=\max(1,B-B_L).
+\end{equation}
+
+
+Each condition has a separate raw archive because its grid, team shape, or time
+axis may differ. Offline evaluation applies the existing NRMSE, KL, marginal
+NLPD, calibration, footprint-normalized coverage, and nearest-ground
+locational-cost equations. Final and held-last-posterior time-average values
+are summarized across paired episodes with deterministic bootstrap intervals.
+No baseline is run or assigned synthetic reconstruction metrics.
+
+The combined absolute-metric figure uses a common ordinate and one panel per
+factor. The cross-factor effect view pairs every condition with its own factor
+reference by episode seed and reports
+
+
+\begin{equation}
+\Delta m_{f,l,e}=m_{f,l,e}-m_{f,0,e}.
+\end{equation}
+
+
+Its marker is the episode mean of $\Delta m_{f,l,e}$ and its interval is the
+deterministic percentile interval obtained by bootstrap resampling the paired
+episode differences. Negative effects therefore indicate improvement for loss
+metrics such as KL divergence. Time steps are not treated as independent
+samples.
 
 
 \subsection{Footprint-normalized ground coverage effectiveness}
@@ -1714,6 +1803,338 @@ per-episode mean, median, empirical 95th percentile, and maximum. These
 diagnostics do not feed back into either controller.
 
 
+\subsection{Standalone Zhang distributed coverage baseline}
+
+
+The standalone runner implements Algorithms 1 and 2 of Zhang et al. on the
+paper's convex, obstacle-free $3\times3$ domain with first-order point robots.
+It does not use the multi-fidelity estimator. The implemented scalar field is
+
+
+\begin{equation}
+\phi(x,y)
+=
+1.2e^{-(x+1)^2-(y+1)^2}
++1.2e^{-(x+1)^2-(y-1)^2}
++e^{-(x-1)^2-y^2}.
+\end{equation}
+
+
+The LOW and HIGH fields are this value rounded to their configured sensor
+resolutions. For aerial positions $p_i^A$ and power weights $w_i$, the stable
+lowest-index raster assignment and its trapezoidal-quadrature mass are
+
+
+\begin{equation}
+a(j)=\arg\min_i\left(\lVert q_j-p_i^A\rVert^2-w_i\right),
+\qquad
+s_i=\sum_{j:a(j)=i}\omega_j\phi_{L,j}.
+\end{equation}
+
+
+Raster cells are neighbors exactly when their labels differ across a horizontal
+or vertical grid face. Algorithm 1 begins with $w_i=0$ and applies
+
+
+\begin{equation}
+p_{i,k+1}^A
+=
+\Pi_D\!\left[
+p_{i,k}^A+\Delta t\,g_1(C_{i,k}^{\mathrm{geom}}-p_{i,k}^A)
+\right]
+\end{equation}
+
+
+until the configured tolerance or deployment-step cap. Let $l_i^0=n_i^0$ be
+the resulting ground load, $s_i^0$ the LOW-field cell mass, and
+$y_i^0=l_i^0/s_i^0$. Load offers and acceptances use immutable neighbor
+snapshots. Accepted transfers of $\lceil(l_r-l_i)/2\rceil$ are applied
+simultaneously and preserve $\sum_i l_i$. The ratio consensus is
+
+
+\begin{equation}
+y_i^{h+1}
+=
+y_i^h
++
+\frac{g_y}{s_i^0}
+\sum_{r\in\mathcal N_i}(y_r^h-y_i^h),
+\qquad
+0<g_y<\min_i\frac{s_i^0}{|\mathcal N_i|}.
+\end{equation}
+
+
+After the configured fixed iteration count,
+$\bar n_i=l_i$ and $\bar s_i=\bar n_i/y_i$. Seeded random tie resolution makes
+the discrete execution reproducible.
+
+During Algorithm 2 let $\Delta s_i=\bar s_i-s_i$. For every raster face $f$
+separating cells $i$ and $r$, let $m_f$ be its midpoint,
+$L_f\in\{\Delta x,\Delta y\}$ its length, and $\phi_{L,f}$ the average LOW
+field at its incident query points. The implemented approximation of the
+paper's boundary integral and its explicit-Euler update are
+
+
+\begin{equation}
+\widehat\delta_i
+=
+\sum_{r\in\mathcal N_i}(\Delta s_i-\Delta s_r)
+\sum_{f\in\partial V_{ir}}
+\phi_{L,f}
+\frac{m_f-p_i^A}{\lVert p_i^A-p_r^A\rVert}
+L_f,
+\end{equation}
+
+
+\begin{equation}
+w_{i,k+1}=w_{i,k}+\Delta t\,g_w\Delta s_i,
+\qquad
+p_{i,k+1}^A
+=
+\Pi_D[p_{i,k}^A+\Delta t\,g_2\widehat\delta_i].
+\end{equation}
+
+
+Ground robot $r$ belongs to the power cell containing its position. Its local
+set $V_r^{\mathrm{lim}}$ intersects that power cell, its ordinary Voronoi cell
+among ground robots with the same parent, and its radius-$R_G$ disk. The exact
+implemented HIGH-field centroid is
+
+
+\begin{equation}
+C_r^{\mathrm{lim}}
+=
+\frac{\sum_{j\in V_r^{\mathrm{lim}}}\omega_jq_j\phi_{H,j}}
+{\sum_{j\in V_r^{\mathrm{lim}}}\omega_j\phi_{H,j}}.
+\end{equation}
+
+
+Robots not selected for transfer use
+
+
+\begin{equation}
+p_{r,k+1}^G
+=
+\Pi_D[p_{r,k}^G+\Delta t\,g_4(C_r^{\mathrm{lim}}-p_{r,k}^G)].
+\end{equation}
+
+
+For a transfer from aerial cell $i$ to neighbor $j$, the ground robot $r^*$ in
+$i$ closest to $p_j^A$ instead uses
+
+
+\begin{equation}
+p_{r^*,k+1}^G
+=
+\Pi_D[p_{r^*,k}^G+\Delta t\,g_3(p_j^A-p_{r^*,k}^G)].
+\end{equation}
+
+
+All commands use same-step snapshots before simultaneous integration. The saved
+locational and accumulated ground-travel diagnostics are
+
+
+\begin{equation}
+H_k
+=
+\sum_j\omega_j\phi_{H,j}
+\min_r\lVert q_j-p_{r,k}^G\rVert^2,
+\qquad
+D_k^G
+=
+\sum_{h=0}^{k-1}\sum_r
+\lVert p_{r,h+1}^G-p_{r,h}^G\rVert.
+\end{equation}
+
+
+The default standalone experiment fixes A5/G14 and sweeps $R_G$. Additional
+configured compositions must satisfy $K>1$ and $N>K$.
+
+
+\subsubsection{Full-visibility Proposed--Rudolph--Zhang protocol}
+
+
+The dedicated comparison first resolves an obstacle-free shared scenario. For
+map dimensions $(H,W)$, both proposed-method sensor radii and the Rudolph
+aerial/ground partition radii satisfy
+
+
+\begin{equation}
+R_A=R_G=R_{\mathrm{full}}\geq\sqrt{H^2+W^2},
+\qquad \theta_A=\theta_G=2\pi.
+\end{equation}
+
+
+Thus no point is removed by a radial or angular visibility mask, while standard
+Zhang retains its native full-cell information model. The proposed method still
+draws only its configured finite sample count at each event; full visibility
+does not make an event a dense observation of every cell. Rudolph continues to
+use oracle truth density. Seeds, hidden fields, initial states, grid, and mission
+clock are shared, and Zhang deployment consumes that clock. A full-domain
+ground footprint makes covered mass and normalized coverage identically one up
+to quadrature, so nearest-ground locational cost, travel, and timing are the
+informative common metrics in this protocol.
+
+
+\subsubsection{Paired Zhang mission clock}
+
+
+The paired runner includes Algorithm 1 in the shared physical horizon
+$T=K\Delta t=30$~s. Physical square coordinates with lower corner $o$ and side
+length $L$ are transformed to the paper-scale controller square by
+
+
+\begin{equation}
+\widetilde q
+=
+\frac{3}{L}(q-o)
+-
+\begin{bmatrix}1.5\\1.5\end{bmatrix}.
+\end{equation}
+
+
+Commands are evaluated in the transformed coordinates and mapped back before
+archiving. The paired sensing radius is multiplied by the same isotropic factor
+$3/L$. Define the maximum deployment residual
+
+
+\begin{equation}
+e_k^A
+=
+\max_i
+\left\lVert C_{i,k}^{\mathrm{geom}}-p_{i,k}^A\right\rVert.
+\end{equation}
+
+
+For configured sub-grid tolerance $\varepsilon_A$, the transition time is
+
+
+\begin{equation}
+\tau
+=
+\inf\left\{t_k:e_k^A\le\varepsilon_A\right\}.
+\end{equation}
+
+
+Before the transition, Algorithm 1 advances only the aerial team and ground
+positions are held exactly fixed:
+
+
+\begin{equation}
+p_{r,k+1}^G=p_{r,k}^G,
+\qquad t_{k+1}\le\tau.
+\end{equation}
+
+
+Target load and mass consensus executes at $\tau$. Since the paper assigns no
+physical duration to a consensus round, these iterations do not advance the
+simulation clock, but their wall-clock duration is included in the transition
+step runtime. Algorithm 2 receives only the interval remaining before $T$. If
+deployment does not finish by $T$, $\tau$ is stored as not-a-number, target
+values remain unavailable, and the ground team stays stationary throughout the
+evaluated mission.
+
+For paired fields with episode-dependent scale, the realized theorem-compliant
+consensus gain uses declared fraction $\eta\in(0,1)$:
+
+
+\begin{equation}
+g_y
+=
+\eta
+\min_i\frac{s_i^0}{|\mathcal N_i|}.
+\end{equation}
+
+
+The implemented paired protocol uses $\eta=0.5$.
+
+
+\subsubsection{Opt-in Zhang-LR finite-aerial-range extension}
+
+
+The original Zhang comparison retains the paper assumption that the aerial
+sensing radius is sufficiently large and integrates complete power cells. The
+separately labelled Zhang-LR stress-test mode instead uses the finite aerial
+radius $R_A$ saved by the paired scenario. Define
+
+
+\begin{equation}
+B_i^A(k)=\{q:\lVert q-p_{i,k}^A\rVert\le R_A\},
+\qquad
+\widetilde V_i^A(k)=V_i^A(k)\cap B_i^A(k).
+\end{equation}
+
+
+Algorithm 1 geometric deployment is unchanged. When field masses are required,
+the exact implemented raster mass is
+
+
+\begin{equation}
+\widetilde s_{i,k}
+=\sum_{j:a_k(j)=i}
+\omega_j\phi_{L,j}
+\mathbf 1[\lVert q_j-p_{i,k}^A\rVert\le R_A].
+\end{equation}
+
+
+Zhang-LR uses this mass for target allocation, mass error, and weight updates.
+In the boundary quadrature for aerial robot $i$, a face midpoint contributes
+only when it lies inside $B_i^A(k)$. Visibility is evaluated separately for
+both robots incident to a shared face. The saved support diagnostic is
+
+
+\begin{equation}
+\chi_{i,k}^A=
+\frac{\sum_{j:a_k(j)=i}\omega_j
+\mathbf 1[\lVert q_j-p_{i,k}^A\rVert\le R_A]}
+{\sum_{j:a_k(j)=i}\omega_j}.
+\end{equation}
+
+
+Ground sensing, ground centroids, mission timing, consensus, and geometric
+deployment are unchanged. This opt-in finite-range law is an out-of-assumption
+stress-test extension and is not attributed to the original Zhang paper.
+
+
+\subsubsection{Direct paired standard-versus-LR diagnostics}
+
+
+The direct evaluator proceeds only when both archives have identical scenario
+fingerprints and scenario-contract arrays. Its per-robot trajectory differences
+are
+
+
+\begin{equation}
+d^A_{i,k}
+=
+\left\lVert p^{A,\mathrm{standard}}_{i,k}
+-p^{A,\mathrm{LR}}_{i,k}\right\rVert_2,
+\qquad
+d^G_{r,k}
+=
+\left\lVert p^{G,\mathrm{standard}}_{r,k}
+-p^{G,\mathrm{LR}}_{r,k}\right\rVert_2.
+\end{equation}
+
+
+For class $C\in\{A,G\}$ and the implemented threshold
+$\epsilon_d=10^{-10}$, the first-divergence time is
+
+
+\begin{equation}
+t^C_{\mathrm{div}}
+=
+\min\left\{t_k:\max_i d^C_{i,k}>\epsilon_d\right\},
+\end{equation}
+
+
+and is stored as not-a-number if that set is empty. The evaluated archive also
+contains full-cell and finite-range support, consensus targets,
+footprint-normalized ground coverage, nearest-ground locational cost, and
+cumulative class-specific travel. Final values use the complete 30-second
+mission; time averages use trapezoidal integration over that same clock.
+
+
 \subsection{Separate Egerstedt comparison baseline}
 
 
@@ -1798,6 +2219,61 @@ metric. Because the baseline consumes oracle truth directly, it publishes no
 reconstructed density or posterior uncertainty.
 
 
+\subsubsection{Egerstedt range override and final four-condition protocol}
+
+
+Let $R_A^{\mathrm{sc}}=10$ be the aerial range in the immutable proposed-method
+scenario. The effective Egerstedt controller radius is
+
+
+\begin{equation}
+R_A^{\mathrm{eff}}
+=
+\begin{cases}
+R_A^{\mathrm{sc}},&\text{if no override is supplied},\\
+R_A^{\mathrm{override}},&\text{otherwise}.
+\end{cases}
+\end{equation}
+
+
+For query-domain coordinate extrema, the override covers the complete domain
+only when
+
+
+\begin{equation}
+R_A^{\mathrm{eff}}
+\ge
+d_D
+=
+\sqrt{(x_{\max}-x_{\min})^2+(y_{\max}-y_{\min})^2}.
+\end{equation}
+
+
+The limited and full-range conditions use effective radii 10 and 75,
+respectively. Both archives retain the scenario-contract range 10 and store the
+effective radius separately, so their scenario fingerprints remain identical.
+The other paired conditions are the limited-range proposed method and standard
+full-cell Zhang.
+
+For metric history $M_{m,e,k}$, bootstrap replicate $b$ uses one episode-index
+vector $I_b$ shared by all four methods:
+
+
+\begin{equation}
+\overline M^{(b)}_{m,k}
+=
+\frac{1}{E}
+\sum_{e=1}^{E}
+M_{m,I_b(e),k}.
+\end{equation}
+
+
+The pointwise confidence band contains the 2.5th and 97.5th percentiles over
+2000 deterministic replicates. The final figure contains only
+footprint-normalized coverage and common nearest-ground locational cost over the
+complete 30-second mission.
+
+
 \section{Legacy compatibility path}
 
 
@@ -1857,7 +2333,7 @@ Mathematical component & Primary implementation \\
 \endhead
 HIGH truth and Gaussian mixture & \href{../src/core/gmm.py}{\texttt{\detokenize{src/core/gmm.py}}}, \href{../src/coupled_simulation.py}{\texttt{\detokenize{src/coupled_simulation.py}}} \\
 Circular obstacle generation, masking, corner initialization, and motion guard & \href{../src/core/obstacles.py}{\texttt{\detokenize{src/core/obstacles.py}}}, \href{../src/coupled_simulation.py}{\texttt{\detokenize{src/coupled_simulation.py}}} \\
-LOW smoothing and sensor observations & \href{../src/models/sensors.py}{\texttt{\detokenize{src/models/sensors.py}}} \\
+LOW smoothing, LOS geometry, and sensor observations & \href{../src/core/obstacles.py}{\texttt{\detokenize{src/core/obstacles.py}}}, \href{../src/models/sensors.py}{\texttt{\detokenize{src/models/sensors.py}}}, \href{../src/simulation.py}{\texttt{\detokenize{src/simulation.py}}} \\
 Autoregressive GP and marginal likelihood & \href{../src/core/multifidelity_gp.py}{\texttt{\detokenize{src/core/multifidelity_gp.py}}} \\
 Asynchronous estimator and posterior publication & \href{../src/core/multifidelity_estimator.py}{\texttt{\detokenize{src/core/multifidelity_estimator.py}}} \\
 Density clipping, normalization, and aerial target & \href{../src/core/density.py}{\texttt{\detokenize{src/core/density.py}}} \\
@@ -1870,8 +2346,14 @@ Voronoi partition and Lloyd centroids & \href{../src/utils/voronoi.py}{\texttt{\
 MPC objective & \href{../src/core/costFunctions.py}{\texttt{\detokenize{src/core/costFunctions.py}}}, \href{../src/coupled_simulation.py}{\texttt{\detokenize{src/coupled_simulation.py}}} \\
 Coverage error & \href{../src/core/base.py}{\texttt{\detokenize{src/core/base.py}}} \\
 Composition-sweep reconstruction evaluation & \href{../evaluation/run_multifidelity_composition.py}{\texttt{composition runner}}, \href{../evaluation/multifidelity_metrics.py}{\texttt{metric equations}}, \href{../evaluation/evaluate_multifidelity_composition.py}{\texttt{offline evaluator}}, \href{../evaluation/plot_multifidelity_composition.py}{\texttt{standalone plotter}}, \href{../evaluation/run_multifidelity_scenario_pipeline.py}{\texttt{scenario pipeline}} \\
+Proposed-method parameter sensitivity sweep & \href{../evaluation/multifidelity_parameter_sweep.py}{\texttt{condition resolver, evaluator, plotter}}, \href{../evaluation/run_multifidelity_parameter_sweep.py}{\texttt{sequential pipeline}}, \href{../evaluation/plot_multifidelity_parameter_sweep_summary.py}{\texttt{combined metric summaries}} \\
 Footprint-normalized evaluation coverage & \href{../evaluation/multifidelity_metrics.py}{\texttt{\detokenize{evaluation/multifidelity_metrics.py}}}, \href{../evaluation/evaluate_multifidelity_ablation.py}{\texttt{\detokenize{evaluation/evaluate_multifidelity_ablation.py}}}, \href{../evaluation/evaluate_baseline_comparison.py}{\texttt{\detokenize{evaluation/evaluate_baseline_comparison.py}}} \\
 Egerstedt comparison baseline & \href{../evaluation/egerstedt.py}{\texttt{\detokenize{evaluation/egerstedt.py}}}, \href{../evaluation/run_egerstedt_comparison.py}{\texttt{\detokenize{evaluation/run_egerstedt_comparison.py}}} \\
+Four-condition limited/full-range comparison & \href{../evaluation/evaluate_four_method_comparison.py}{\texttt{evaluator}}, \href{../evaluation/plot_four_method_comparison.py}{\texttt{two-panel plotter}}, \href{../evaluation/plot_four_method_trajectories.py}{\texttt{optional trajectory plotter}}, \href{../evaluation/run_four_method_comparison_pipeline.py}{\texttt{pipeline}} \\
+Zhang distributed coverage baseline & \href{../evaluation/zhang.py}{\texttt{core}}, \href{../evaluation/run_zhang_baseline.py}{\texttt{runner}}, \href{../evaluation/plot_zhang_baseline.py}{\texttt{plotter}} \\
+Paired three-method comparison, full visibility, and Zhang mission clock & \href{../evaluation/run_zhang_comparison.py}{\texttt{Zhang adapter}}, \href{../evaluation/evaluate_three_method_comparison.py}{\texttt{evaluator}}, \href{../evaluation/run_baseline_comparison_pipeline.py}{\texttt{pipeline}}, \href{../evaluation/run_full_visibility_comparison_pipeline.py}{\texttt{full-visibility resolver}} \\
+Zhang-LR finite-aerial-range stress test & \href{../evaluation/zhang.py}{\texttt{limited-cell core}}, \href{../evaluation/run_zhang_comparison.py}{\texttt{paired adapter}} \\
+Direct standard-Zhang versus Zhang-LR diagnostic & \href{../evaluation/evaluate_zhang_variant_comparison.py}{\texttt{evaluator}}, \href{../evaluation/plot_zhang_variant_comparison.py}{\texttt{plotter}}, \href{../evaluation/run_zhang_variant_comparison.py}{\texttt{pipeline}} \\
 \bottomrule
 \end{longtable}
 
