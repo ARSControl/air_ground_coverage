@@ -17,7 +17,7 @@ from docker.cycle_timing import timed_callback
 from docker.preview_services import install_central_snapshot
 from docker.deployment_runtime import DeploymentRuntime
 from docker.deployment_publication import CentralUpdateLoop
-from docker.deployment_settings import DeploymentSettings, scenario_path
+from docker.deployment_settings import DeploymentSettings, age_ok, scenario_path
 
 
 class CentralNode(Node):
@@ -105,8 +105,8 @@ class CentralNode(Node):
         try:
             request = json.loads(message.data)
             now = self.get_clock().now().nanoseconds * 1e-9
-            age = now - float(request["timestamp"])
-            if not 0 <= age <= self.settings.observation_age:
+            if not age_ok(now, float(request["timestamp"]), self.settings.observation_age,
+                          self.settings.clock_skew):
                 raise ValueError("sample request is stale or future")
             self.runtime.last_sample_timing = {}
             try:

@@ -3,10 +3,11 @@
 import math
 
 from docker.deployment_ground_planner import ground_proposals
+from docker.deployment_settings import age_ok
 
 
 class GroundPlannerRuntime:
-    def __init__(self, scenario_hash, vehicle_ids, *, max_speed, max_age):
+    def __init__(self, scenario_hash, vehicle_ids, *, max_speed, max_age, clock_skew=0.0):
         ids = tuple(vehicle_ids)
         if (
             not scenario_hash
@@ -24,6 +25,7 @@ class GroundPlannerRuntime:
             raise ValueError("invalid speed or freshness")
         self.scenario_hash, self.vehicle_ids = scenario_hash, ids
         self.max_speed, self.max_age = max_speed, max_age
+        self.clock_skew = float(clock_skew)
 
     def plan(self, target, poses, now):
         """Require all configured fresh poses and one matching HIGH posterior."""
@@ -48,7 +50,7 @@ class GroundPlannerRuntime:
             ):
                 raise ValueError("pose identity mismatch")
         for timestamp in [target["timestamp"], *(p["timestamp"] for p in packets)]:
-            if not math.isfinite(timestamp) or not 0 <= now - timestamp <= self.max_age:
+            if not age_ok(now, timestamp, self.max_age, self.clock_skew):
                 raise ValueError("stale or future input")
         result = ground_proposals(
             target["query_points"],

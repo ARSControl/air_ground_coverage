@@ -136,7 +136,7 @@ UPDATE_COMPONENTS = (
     ("retention_filter", "Retention filter", STATION_COLORS[2]),
     ("gp_fit", "MFGP fit (joint Cholesky)", STATION_COLORS[3]),
     ("posterior", "$f_H$ posterior on grid", STATION_COLORS[4]),
-    ("publish", "Publish target", STATION_COLORS[5]),
+    ("publish", "Data exchange", STATION_COLORS[5]),
     ("other", "Other", STATION_COLORS[7]),
 )
 ROBOT_LOOPS = (("planner", "#d95f02"), ("command", "#e6ab02"),

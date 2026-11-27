@@ -35,6 +35,7 @@ class PlannerNode(Node):
             vehicle,
             max_speed=settings.max_speed_for_role("aerial"),
             max_age=settings.plan_expiry,
+            clock_skew=settings.clock_skew,
         )
         self.target = None
         self.pose = None

@@ -10,6 +10,7 @@ import math
 
 import numpy as np
 
+from docker.deployment_settings import age_ok, clock_skew_from_manifest
 from src.core.global_reference import geodetic_to_local_ne
 
 
@@ -30,7 +31,7 @@ class FrameRegistry:
         ids = [vehicle['id'] for vehicle in manifest['vehicles']]
         if not ids:
             raise ValueError('invalid registry configuration: no vehicles')
-        return cls(ids, ids[0])
+        return cls(ids, ids[0], max_clock_skew=clock_skew_from_manifest(manifest))
 
     def __init__(
         self,
@@ -42,6 +43,7 @@ class FrameRegistry:
         max_skew=0.25,
         max_spread=0.3,
         max_residual=1.0,
+        max_clock_skew=0.0,
     ):
         self.ids = tuple(vehicle_ids)
         if (
@@ -53,11 +55,14 @@ class FrameRegistry:
                 not math.isfinite(v) or v <= 0
                 for v in (max_age, max_skew, max_spread, max_residual)
             )
+            or not math.isfinite(max_clock_skew)
+            or not 0 <= max_clock_skew < max_age
         ):
             raise ValueError("invalid registry configuration")
         self.reference_id = reference_id
         self.min_pairs, self.max_age, self.max_skew = min_pairs, max_age, max_skew
         self.max_spread, self.max_residual = max_spread, max_residual
+        self.max_clock_skew = max_clock_skew
         self._latest = {}
         self._pairs = {
             v: deque(maxlen=min_pairs) for v in self.ids if v != reference_id
@@ -117,9 +122,7 @@ class FrameRegistry:
             or not np.all(np.isfinite(geo))
             or abs(geo[0]) > 90
             or abs(geo[1]) > 180
-            or not math.isfinite(sample.timestamp)
-            or not math.isfinite(now)
-            or not 0 <= now - sample.timestamp <= self.max_age
+            or not age_ok(now, sample.timestamp, self.max_age, self.max_clock_skew)
             or isinstance(sample.sequence, bool)
             or not isinstance(sample.sequence, int)
             or sample.sequence < 0
@@ -195,8 +198,7 @@ class FrameRegistry:
         if (
             self.reference_fault
             or reference is None
-            or not math.isfinite(now)
-            or not 0 <= now - reference.timestamp <= self.max_age
+            or not age_ok(now, reference.timestamp, self.max_age, self.max_clock_skew)
         ):
             return {}
         result = {self.reference_id: (0.0, 0.0)}
@@ -204,7 +206,7 @@ class FrameRegistry:
             peer = self._latest.get(vehicle)
             if (
                 peer is not None
-                and 0 <= now - peer.timestamp <= self.max_age
+                and age_ok(now, peer.timestamp, self.max_age, self.max_clock_skew)
                 and abs(peer.timestamp - reference.timestamp) <= self.max_skew
             ):
                 result[vehicle] = tuple(float(v) for v in offset)

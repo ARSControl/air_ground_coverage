@@ -1,0 +1,10 @@
+# Opt-in override for multi-homed drone hosts: keep DDS on one interface.
+#   MFGP_DDS_INTERFACE=192.168.50.109 docker compose \
+#     -f docker/compose.drone.yaml -f docker/compose.drone.dds.yaml ...
+services:
+  agent:
+    environment:
+      MFGP_DDS_INTERFACE: ${MFGP_DDS_INTERFACE:?Set MFGP_DDS_INTERFACE to this host's IPv4 address on the robot network}
+      FASTRTPS_DEFAULT_PROFILES_FILE: /config/fastdds_interface.xml
+    volumes:
+      - ./fastdds_interface.xml:/config/fastdds_interface.xml:ro

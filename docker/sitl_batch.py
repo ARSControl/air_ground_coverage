@@ -14,6 +14,10 @@ For every seed this script
 7. stops the MFGP containers and the MULLET simulator,
 8. runs ``evaluation.sitl_batch_analysis`` on the recording.
 
+With ``--sim-host`` the batch runs multi-host instead (see
+``docker/sitl_batch_multihost.py``): the simulator and the agents run on the sim
+host over SSH, and this laptop runs only the field-laptop services.
+
 SITL only. Never point this at hardware.
 """
 
@@ -248,6 +252,12 @@ def run_one(seed, batch_dir, *, duration, base_manifest):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if any(a == "--sim-host" or a.startswith("--sim-host=") for a in argv):
+        # Multi-host mode: simulator and agents on --sim-host, field-laptop services here.
+        from docker.sitl_batch_multihost import main as multihost_main
+
+        return multihost_main(argv)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seeds", type=int, nargs="+", required=True)
     parser.add_argument("--duration", type=float, default=300.0)

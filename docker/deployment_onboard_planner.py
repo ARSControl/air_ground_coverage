@@ -5,7 +5,7 @@ from docker.deployment_planner_runtime import PlannerRuntime
 
 
 class OnboardPlanner:
-    def __init__(self, manifest, scenario_hash, vehicle_id, *, max_speed, max_age):
+    def __init__(self, manifest, scenario_hash, vehicle_id, *, max_speed, max_age, clock_skew=0.0):
         roles = {v["id"]: v["role"] for v in manifest["vehicles"]}
         self.vehicle_id = vehicle_id
         self.role = roles[vehicle_id]
@@ -13,7 +13,8 @@ class OnboardPlanner:
         self.poses = {}
         if self.role == "ground":
             self.runtime = GroundPlannerRuntime(
-                scenario_hash, self.team, max_speed=max_speed, max_age=max_age
+                scenario_hash, self.team, max_speed=max_speed, max_age=max_age,
+                clock_skew=clock_skew,
             )
         elif self.role == "aerial":
             if len(self.team) != 1:
@@ -21,7 +22,8 @@ class OnboardPlanner:
                     "onboard aerial deployment currently requires one aerial vehicle"
                 )
             self.runtime = PlannerRuntime(
-                scenario_hash, vehicle_id, max_speed=max_speed, max_age=max_age
+                scenario_hash, vehicle_id, max_speed=max_speed, max_age=max_age,
+                clock_skew=clock_skew,
             )
         else:
             raise ValueError("unsupported planner role")

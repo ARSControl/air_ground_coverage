@@ -412,7 +412,7 @@ def plot_timing_cycles(path, rows, manifest, window):
         names = [("retention_filter", "Retention filter", STATION_COLORS[2]),
                  ("gp_fit", "MFGP fit (joint Cholesky)", STATION_COLORS[3]),
                  ("posterior", "$f_H$ posterior on grid", STATION_COLORS[4]),
-                 ("publish", "Publish target", STATION_COLORS[5]),
+                 ("publish", "Data exchange", STATION_COLORS[5]),
                  ("other", "Other", STATION_COLORS[7])]
         # Continuous stacked lines through the update points (linear between updates).
         values = [1e3 * np.asarray([r["components"].get(k, 0.0) for r in updates])

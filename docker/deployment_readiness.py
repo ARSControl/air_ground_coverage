@@ -3,7 +3,7 @@
 import math
 
 from docker.deployment_command_gate import accepted_velocity
-from docker.deployment_settings import DeploymentSettings
+from docker.deployment_settings import DeploymentSettings, age_ok
 
 
 def evaluate_readiness(
@@ -26,8 +26,7 @@ def evaluate_readiness(
             stamp = float(packet["timestamp"])
             return (
                 packet["scenario_hash"] == scenario_hash
-                and math.isfinite(stamp)
-                and 0 <= now - stamp <= age
+                and age_ok(now, stamp, age, settings.clock_skew)
             )
         except (KeyError, TypeError, ValueError):
             return False
@@ -106,7 +105,8 @@ def evaluate_readiness(
                 not agent.get("commands_enabled")
                 or not agent.get("commands_sent", 0)
                 or not isinstance(agent.get("last_command_time"), (float, int))
-                or not 0 <= now - agent["last_command_time"] <= settings.pose_age
+                or not age_ok(now, float(agent["last_command_time"]), settings.pose_age,
+                              settings.clock_skew)
             ):
                 reasons.append(f"{vid}: no fresh command stream")
         if not fresh(pose, settings.pose_age):
@@ -125,6 +125,7 @@ def evaluate_readiness(
                 bounds=settings.bounds,
                 margin=settings.margin,
                 horizon=settings.horizon,
+                clock_skew=settings.clock_skew,
             )
             is None
         ):
@@ -179,3 +180,14 @@ class CommandStats:
             if self.received > 1 and self.last > self.first
             else None,
         }
+
+
+def stale_command_reasons(commands, now, max_age):
+    """Mission-health reasons for vehicles whose last observed command is older
+    than ``max_age`` s (or that never sent one). ``commands`` maps vehicle ids to
+    :class:`CommandStats`."""
+    return [
+        f"{vehicle}: no observed fresh ROS command"
+        for vehicle, stats in commands.items()
+        if stats.last is None or now - stats.last > max_age
+    ]

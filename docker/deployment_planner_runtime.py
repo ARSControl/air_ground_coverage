@@ -5,12 +5,13 @@ import math
 import numpy as np
 
 from docker.deployment_hedac_planner import AerialHedacPlanner
+from docker.deployment_settings import age_ok
 
 
 class PlannerRuntime:
     """One HEDAC controller for one registered aerial-role vehicle."""
 
-    def __init__(self, scenario_hash, vehicle_id, *, max_speed, max_age):
+    def __init__(self, scenario_hash, vehicle_id, *, max_speed, max_age, clock_skew=0.0):
         if (
             not scenario_hash
             or not vehicle_id
@@ -24,6 +25,7 @@ class PlannerRuntime:
         self.vehicle_id = vehicle_id
         self.max_speed = max_speed
         self.max_age = max_age
+        self.clock_skew = float(clock_skew)
         self._planner = None
         self._grid_signature = None
 
@@ -39,7 +41,7 @@ class PlannerRuntime:
         if not math.isfinite(now):
             raise ValueError("invalid clock")
         for timestamp in (target["timestamp"], pose["timestamp"]):
-            if not math.isfinite(timestamp) or not 0 <= now - timestamp <= self.max_age:
+            if not age_ok(now, timestamp, self.max_age, self.clock_skew):
                 raise ValueError("stale or future target or pose")
         shape = tuple(target["shape"])
         if len(shape) != 2 or any(

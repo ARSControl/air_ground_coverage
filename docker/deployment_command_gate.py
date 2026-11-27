@@ -20,6 +20,7 @@ def accepted_velocity(
     lease_required=False,
     lease_expiry=None,
     obstacle_filter=None,
+    clock_skew=0.0,
 ):
     """Return north/east velocity and optional yaw, or None on rejection.
 
@@ -42,10 +43,16 @@ def accepted_velocity(
         timestamp, expiry = float(plan["timestamp"]), float(plan["expires_at"])
         north, east = (float(v) for v in plan["velocity"])
         if not all(
-            math.isfinite(v) for v in (now, timestamp, expiry, north, east, max_speed)
-        ):
+            math.isfinite(v)
+            for v in (now, timestamp, expiry, north, east, max_speed, clock_skew)
+        ) or clock_skew < 0:
             return None
-        if max_speed <= 0 or not timestamp <= now < expiry or expiry - timestamp > 2.0:
+        if (
+            max_speed <= 0
+            or not timestamp <= now + clock_skew
+            or not now < expiry
+            or expiry - timestamp > 2.0
+        ):
             return None
         if math.hypot(north, east) > max_speed + 1e-9:
             return None

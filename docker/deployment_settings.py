@@ -23,6 +23,63 @@ def vehicle_endpoint(namespace, suffix):
     return namespace.rstrip('/') + '/' + suffix
 
 
+MAX_CLOCK_SKEW_LIMIT_S = 0.1
+
+
+def clock_skew_from_manifest(manifest):
+    """Tolerated cross-host clock offset (s) from ``time.max_clock_skew_s``.
+
+    Missing means 0.0: a timestamp from the future is rejected, the original
+    single-host behavior. Hosts must still share a synchronized system clock.
+    """
+    raw = (manifest.get("time") or {}).get("max_clock_skew_s", 0.0)
+    if isinstance(raw, bool):
+        raise ValueError("max_clock_skew_s must be a number")
+    try:
+        skew = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("max_clock_skew_s must be a number") from exc
+    if not math.isfinite(skew) or not 0.0 <= skew <= MAX_CLOCK_SKEW_LIMIT_S:
+        raise ValueError(
+            f"max_clock_skew_s must be within [0, {MAX_CLOCK_SKEW_LIMIT_S}] s"
+        )
+    return skew
+
+
+DEFAULT_OBSERVED_COMMAND_MAX_AGE_S = 0.25
+MAX_OBSERVED_COMMAND_MAX_AGE_S = 5.0
+
+
+def observed_command_max_age_from_manifest(manifest):
+    """Mission-health limit (s) on the age of the last vehicle command seen by
+    the laptop-side mission runner, from ``time.observed_command_max_age_s``.
+
+    Missing means 0.25 s, the original single-host behavior. It only governs the
+    monitor's abort decision; on-vehicle command watchdogs are unaffected.
+    """
+    raw = (manifest.get("time") or {}).get(
+        "observed_command_max_age_s", DEFAULT_OBSERVED_COMMAND_MAX_AGE_S
+    )
+    if isinstance(raw, bool):
+        raise ValueError("observed_command_max_age_s must be a number")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("observed_command_max_age_s must be a number") from exc
+    if not math.isfinite(value) or not 0.0 < value <= MAX_OBSERVED_COMMAND_MAX_AGE_S:
+        raise ValueError(
+            f"observed_command_max_age_s must be within (0, {MAX_OBSERVED_COMMAND_MAX_AGE_S}] s"
+        )
+    return value
+
+
+def age_ok(now, stamp, max_age, clock_skew=0.0):
+    """Accept ``-clock_skew <= now - stamp <= max_age`` (finite values only)."""
+    if not all(math.isfinite(v) for v in (now, stamp, max_age, clock_skew)):
+        return False
+    return -clock_skew <= now - stamp <= max_age
+
+
 def scenario_path():
     return os.environ.get(
         "MFGP_SCENARIO", "/opt/mfgp/docker/scenarios/sitl_three_drone.yaml"
@@ -43,6 +100,7 @@ class DeploymentSettings:
     observation_age: float
     require_lease: bool = True
     role_max_speeds: tuple = ()
+    clock_skew: float = 0.0
 
     def max_speed_for_role(self, role):
         if role not in {"aerial", "ground"}:
@@ -122,6 +180,9 @@ class DeploymentSettings:
                 if not math.isfinite(limit) or limit <= 0:
                     raise ValueError("role speeds must be positive finite numbers")
                 parsed_limits.append((role, limit))
-            return cls(bounds, *values, require_lease, tuple(parsed_limits))
+            clock_skew = clock_skew_from_manifest(manifest)
+            if clock_skew >= min(values[7], values[8], values[3]):
+                raise ValueError("max_clock_skew_s must be below every freshness limit")
+            return cls(bounds, *values, require_lease, tuple(parsed_limits), clock_skew)
         except (KeyError, TypeError, OverflowError) as exc:
             raise ValueError("incomplete deployment settings") from exc

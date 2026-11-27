@@ -23,12 +23,12 @@ from evaluation.publication_fonts import configure_publication_fonts
 from evaluation.sitl_batch_analysis import STATION_COLORS
 from evaluation.sitl_batch_summary import binned_quantiles, load_runs, summarize, update_series
 
-# Publish target is folded into "Other".
 COMPONENTS = (
     ("Retention filter", ("retention_filter",), STATION_COLORS[2]),
     ("MFGP fit", ("gp_fit",), STATION_COLORS[3]),
     ("Posterior prediction", ("posterior",), STATION_COLORS[4]),
-    ("Other", ("publish", "other"), STATION_COLORS[7]),
+    ("Data exchange", ("publish",), STATION_COLORS[5]),
+    ("Other", ("other",), STATION_COLORS[7]),
 )
 LOOPS = (
     ("planner", "Planner", "#d95f02"),
@@ -47,10 +47,11 @@ STYLE = {
     "lines.linewidth": 1.4,
 }
 SIZE = (3.5, 2.5)  # one IEEE column
+COMPONENTS_SIZE = (3.5, 2.0)  # same column width, wider aspect for the component stack
 
 
-def _figure(plt):
-    fig, ax = plt.subplots(figsize=SIZE, layout="constrained")
+def _figure(plt, size=SIZE):
+    fig, ax = plt.subplots(figsize=size, layout="constrained")
     ax.grid(alpha=0.25, which="both", linewidth=0.5)
     return fig, ax
 
@@ -69,7 +70,7 @@ def write_pdfs(runs, pooled, out):
     grid = np.arange(0.0, duration + 1e-9, 1.0)
     series = [s for s in (update_series(r["rows"], grid) for r in runs) if s is not None]
 
-    fig, ax = _figure(plt)
+    fig, ax = _figure(plt, COMPONENTS_SIZE)
     means = [np.mean([sum(s[k] for k in keys) for s in series], axis=0)
              for _, keys, _ in COMPONENTS]
     ax.stackplot(grid, *means, labels=[l for l, _, _ in COMPONENTS],
@@ -79,8 +80,9 @@ def write_pdfs(runs, pooled, out):
     handles, labels = ax.get_legend_handles_labels()
     # Above the axes: with a long plateau the stack fills the plot area.
     ax.legend(handles[::-1], labels[::-1], loc="lower center", bbox_to_anchor=(0.5, 1.0),
-              ncol=3, frameon=False, columnspacing=0.8, handlelength=1.4, borderaxespad=0.2)
-    ax.set(xlabel="Mission time (s)", ylabel="Update duration (ms)", xlim=(0, duration),
+              ncol=3, frameon=False, columnspacing=0.8, handlelength=1.4, borderaxespad=0.1,
+              labelspacing=0.25, handletextpad=0.4)
+    ax.set(xlabel="Mission time (s)", ylabel="Duration (ms)", xlim=(0, duration),
            ylim=(0, None))
     written.append(out / "laptop_update_components.pdf")
     fig.savefig(written[-1])

@@ -61,6 +61,7 @@ class SensingAgent(Node):
             vehicle_id,
             max_speed=self.max_speed,
             max_age=self.settings.plan_expiry,
+            clock_skew=self.settings.clock_skew,
         )
         self.command_publisher = None
         qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
@@ -150,6 +151,7 @@ class SensingAgent(Node):
                 self.expected_hash,
                 self.vehicle_id,
                 self.get_clock().now().nanoseconds * 1e-9,
+                self.settings.clock_skew,
             )
         except (ValueError, TypeError):
             self.lease_expiry = 0.0
@@ -285,7 +287,8 @@ class SensingAgent(Node):
             timestamp, expiry = float(value["timestamp"]), float(value["expires_at"])
             if (
                 value["scenario_hash"] != self.expected_hash
-                or not timestamp <= now < expiry
+                or not timestamp <= now + self.settings.clock_skew
+                or not now < expiry
                 or expiry - timestamp > 1.0
                 or not isinstance(value.get("session"), str)
                 or not value["session"]

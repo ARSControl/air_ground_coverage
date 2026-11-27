@@ -1,0 +1,18 @@
+# Opt-in override for multi-homed laptops: keep DDS on one interface.
+#   MFGP_DDS_INTERFACE=192.168.50.193 docker compose \
+#     -f docker/compose.yaml -f docker/compose.dds.yaml ...
+# The profile disables Fast DDS builtin transports and uses UDPv4 restricted to
+# the interface that owns MFGP_DDS_INTERFACE (docker/fastdds_interface.xml).
+x-dds: &dds
+  environment:
+    MFGP_DDS_INTERFACE: ${MFGP_DDS_INTERFACE:?Set MFGP_DDS_INTERFACE to this host's IPv4 address on the robot network}
+    FASTRTPS_DEFAULT_PROFILES_FILE: /config/fastdds_interface.xml
+  volumes:
+    - ./fastdds_interface.xml:/config/fastdds_interface.xml:ro
+
+services:
+  central: *dds
+  frame-registry: *dds
+  readiness: *dds
+  mission: *dds
+  scenario-editor: *dds

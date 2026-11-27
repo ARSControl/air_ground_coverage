@@ -13,8 +13,16 @@ from std_msgs.msg import String
 from mullet_interfaces.msg import MissionCommand
 import yaml
 
-from docker.deployment_readiness import CommandStats, evaluate_readiness
-from docker.deployment_settings import vehicle_endpoint, scenario_path
+from docker.deployment_readiness import (
+    CommandStats,
+    evaluate_readiness,
+    stale_command_reasons,
+)
+from docker.deployment_settings import (
+    observed_command_max_age_from_manifest,
+    scenario_path,
+    vehicle_endpoint,
+)
 from src.core.deployment_scenario import build_scenario
 
 
@@ -26,6 +34,7 @@ class ReadinessNode(Node):
         self.status = self.frames = self.target = None
         self.agents, self.poses, self.plans = {}, {}, {}
         self.commands = {v["id"]: CommandStats() for v in manifest["vehicles"]}
+        self.observed_command_max_age = observed_command_max_age_from_manifest(manifest)
         self.events = event_stream
         # Topics kept in memory (status, target, ...) but not written to events.
         self.unrecorded_topics = set()
@@ -131,13 +140,13 @@ class ReadinessNode(Node):
             self.plans,
             require_mission=require_mission,
         )
-        stats = {}
-        for vehicle, command_stats in self.commands.items():
-            stats[vehicle] = command_stats.summary()
-            last = command_stats.last
-            if require_mission and (last is None or now - last > 0.25):
-                result["reasons"].append(f"{vehicle}: no observed fresh ROS command")
-        result["command_stats"] = stats
+        if require_mission:
+            result["reasons"] += stale_command_reasons(
+                self.commands, now, self.observed_command_max_age
+            )
+        result["command_stats"] = {
+            vehicle: stats.summary() for vehicle, stats in self.commands.items()
+        }
         result["ready"] = not result["reasons"]
         return result
 

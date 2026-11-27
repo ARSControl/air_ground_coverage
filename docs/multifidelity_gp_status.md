@@ -5884,3 +5884,311 @@ robot about 1.11%. Per-cycle durations are flat over all 900 s.
 Paper PDFs: `output/sitl/batch/batch20_900s/paper/*.pdf`, all fonts CID
 TrueType. They supersede the 300 s timing figures, which the recorder
 artifact affected.
+
+### Multi-host SITL setup and opt-in DDS interface restriction (2026-11-25)
+
+Goal: multi-host SITL that mirrors the field split. This laptop runs only the
+field-laptop services (central, frame-registry, operator tools). A second PC,
+`jeff` (Core Ultra 9 285K, 24 cores, shared with other users), runs the
+headless MULLET simulator and the per-vehicle MFGP agents.
+
+Replication on jeff:
+- `~/ral_marta` cloned from a git bundle at `b46723f`, with no local changes.
+- `~/mullet_sitl_sim` copied with rsync, without build output and without
+  `neuralcbf/.training-venv`. Parent `26c9a10`, `mullet-core` `a1b1bb2`,
+  `mullet-interfaces` `c3d87e6`. The uncommitted-diff hashes match, and the
+  file contents are identical apart from two submodule git index caches.
+- Images copied with `docker save | docker load`. The IDs match:
+  `mfgp-deployment:local` `f77070c6501f`, `px4-sitl:v1.17.0` `95dea1dd0ffc`.
+  The image's 86 Python files match the repository source.
+
+Network (stage 2, field-like, with one Wi-Fi hop):
+- The laptop is on the `mullnet` Wi-Fi (`192.168.50.193`, 5.5 GHz). jeff is
+  cabled to the `mullnet` router through a USB-Ethernet adapter
+  (`192.168.50.109`, 1 Gb/s).
+- Both machines are also on the university LAN.
+- Ping, laptop to jeff: average 4.2 ms, maximum 5.4 ms.
+- Ping, jeff to laptop: average 42 ms, maximum 110 ms, with laptop Wi-Fi power
+  saving on.
+- Raw multicast: 19/20 packets in each direction.
+- Discovery listening: no foreign DDS traffic seen on domains 0, 42 or 77.
+
+Problem: with both machines on two networks, Fast DDS advertises and sends on
+every interface. jeff received the laptop's discovery packets on both its
+university and its mullnet interface, so part of the traffic could bypass the
+Wi-Fi hop.
+
+Fix (opt-in; the defaults are unchanged):
+- `docker/fastdds_interface.xml`: UDPv4 transport only, with its interface
+  allowlist set from `${MFGP_DDS_INTERFACE}` and builtin transports disabled.
+- `docker/compose.dds.yaml` (central, frame-registry, readiness, mission,
+  scenario-editor) and `docker/compose.drone.dds.yaml` (agent) mount the
+  profile and require `MFGP_DDS_INTERFACE`.
+- On jeff, `~/mullet_sitl_sim/docker-compose.override.yml`, which git ignores
+  and `run.sh` loads automatically, applies the same profile to `px4_sitl`.
+  It changes networking only, not simulator behavior.
+
+Verification (real packets, domain 91):
+- The laptop's discovery payload carried both the university and the mullnet
+  address without the profile, and only `192.168.50.193` with it.
+- On jeff, by arriving interface: without the profile, 9 packets on the
+  university port and 8 on mullnet. With the profile, 0 on the university port
+  and 8 on mullnet.
+- Raw data: `output/multihost_sitl/dds_interface_check/`.
+- Figure: `docs/assets/sitl/multihost_dds_interface.png`.
+
+Tests:
+- `.venv/bin/python -m pytest -q tests/test_dds_interface_profile.py
+  tests/test_deployment_compose_demo.py tests/test_deploy_cli.py
+  tests/test_field_tmux*.py tests/test_deployment_sitl_readiness.py`:
+  44 passed, 1 failed.
+- The failure was already there:
+  `test_deploy_cli.py::test_default_base_matches_hardware_dockerfile`.
+  `Dockerfile.hardware` uses `mullet-base:v0.6.0` (commit `9f0c923`), while
+  the `deploy.py --base-image` default is still `v0.5.1`. It is unrelated to
+  this change and was left unfixed.
+
+No numerical or behavioral regression: the default compose files and code
+paths are unchanged, and no equations changed, so the mathematical reference
+is unchanged.
+
+Pending:
+- Laptop Wi-Fi power saving off, which needs `sudo`.
+- MULLET plus agents on jeff, and central here, on domain 77.
+- Readiness check across both machines, then missions replaying batch seeds.
+
+Multi-host bring-up, seed 1 (on the ground, commands disabled, domain 77):
+- jeff: `./run.sh --headless --config config/sessions/mfgp_multihost.yaml
+  --domain 77` built the workspace in 1 min 43 s. All 4 heartbeats were live.
+- jeff: 4 agents started with `compose.drone.yaml` + `compose.drone.dds.yaml`
+  (projects `mfgp_mh_uav_N`), `ENABLE_COMMANDS=0`.
+- Laptop: central and frame-registry started with `compose.yaml` +
+  `compose.dds.yaml` (project `mfgp_mh_laptop`).
+- First start failed: the MULLET container mounts `/config` read-only. The
+  simulator override now mounts the profile at `/etc/mfgp/` instead.
+- The readiness check on the laptop received fresh agent status from all four
+  agents on jeff, with matching scenario hash `5859d9c0…` and `state: IDLE`
+  from MULLET. It was not ready only for on-ground reasons: not registered, no
+  valid pose or altitude, wrong MULLET state, no samples yet.
+- Report: `output/multihost_sitl/seed_0001/preflight_ground.json`.
+
+First multi-host mission, seed 1, 120 s requested (2026-11-25):
+- Steps: agents recreated with `ENABLE_COMMANDS=1`; all 4 vehicles took off
+  on the first attempt (ground 5 m, aerial 10 m); then
+  `mission --duration 120 --ready-timeout 120 --final-target-only` was run
+  from the laptop.
+- Result: failed. The vehicles entered MISSION, commands flowed, and central
+  reached posterior version 54. At 20.2 s all four agents reported
+  `stale or mismatched registration session` and uav_4 lost its offset. The
+  runner stopped with `pipeline_unhealthy` and requested HOLD.
+- Artifacts: `output/multihost_sitl/seed_0001/mission_120s.*`.
+
+Diagnosis:
+- The frame-registry generation was 3142 at mission start and changed once,
+  at the failure. In single-host `batch20_900s/seed_0001` it was 157 and never
+  changed during the 900 s.
+- jeff's clock is ahead of the laptop's by a median of 0.80 ms (0.62–1.60 ms
+  over the 40 lowest-delay samples of a UDP time exchange). Minimum round trip
+  1.71 ms, median 3.89 ms.
+- jeff-stamped messages arrive with apparent ages down to −0.1 ms: median
+  2.7 ms, p95 7.2 ms, maximum 203 ms, over 3519 cycle_timing records.
+- `FrameRegistry.observe` rejects any sample with `now - stamp < 0` and then
+  invalidates the vehicle. That clears its pairs and offsets and increments the
+  generation, which invalidates every agent's frame session. Once the vehicles
+  are moving, they cannot re-register.
+- The same strict `0 <= now - stamp` lower bound appears in readiness, the
+  mission health check, the agent pose gate, the planner and ground runtimes,
+  and in the lease and command-gate expiry checks. Each of these compares a
+  timestamp made on one host with the clock of the other.
+- This is the multi-host clock-skew case that was previously listed as
+  unvalidated.
+
+Fix (user-approved 2026-11-25): opt-in cross-host clock-offset tolerance.
+- New manifest key `time.max_clock_skew_s` = $\sigma$, default 0.0, which
+  keeps the strict rule. Validated to $0\le\sigma\le0.1$ s and below every
+  freshness limit.
+- `docker/deployment_settings.py::age_ok` accepts
+  $-\sigma\le t-t_s\le A$.
+- Applied to every check that judges a timestamp made on another host:
+  - the frame registry's observe and offsets
+  - central's sample-request age
+  - readiness `fresh`, last command time, and the remote plan check through
+    `accepted_velocity(clock_skew=...)`
+  - the timed-mission HOLD confirmation
+  - the aerial and ground planner runtimes (central target, teammate poses)
+  - the lease start bound and the agent's frame-offset start bound
+- Expiry upper bounds are unchanged. Checks on the agent's own heartbeat stay
+  strict.
+- Documented in `docs/mathematical_formulation.md`, section "Cross-host
+  timestamp freshness tolerance".
+- Tests: `tests/test_clock_skew_tolerance.py`, 11 passed (boundaries, default
+  strictness, validation, each component).
+- Full suite: 658 passed, 5 failed. All 5 also fail on the unmodified tree:
+  `test_coupled_config` (config steps 200 vs 300), `test_deploy_cli` base
+  image, `test_final_multifidelity_plot`, `test_multifidelity_ablation_pipeline`
+  and `test_run_multifidelity_cli`. No new failures.
+- Image: laptop `9941b72de6a1`. jeff `99e717af4954` was built by adding the
+  `src/` and `docker/` layers onto the previous image with the legacy builder,
+  because jeff has no buildx. The source files (md5 of all py, yaml and xml)
+  and the image Config are identical on both hosts.
+
+Multi-host 120 s mission, seed 1, with `max_clock_skew_s: 0.02` (2026-11-25):
+- Setup: the scenario's only difference from `batch20_900s/seed_0001` is
+  `max_clock_skew_s`.
+- Readiness before the mission: ready and stable, frame-registry generation 0
+  with 4 offsets throughout (it was at 3142 before the fix).
+- Mission: success, `duration_elapsed` 120.0 s, HOLD confirmed by all 4.
+- Registry generation stayed 0 for the whole mission.
+- Missing sequence numbers: 0 in every timing stream (central, frame registry,
+  and every agent loop).
+- Apparent delay from jeff to the laptop over 19154 records (delay plus clock
+  offset): median 3.4 ms, p95 13.8 ms, p99 65.6 ms, maximum 1066 ms, with 1
+  negative value. There were 33 records above 200 ms (15 above 500 ms) in
+  short Wi-Fi stalls near 52 s and 108–123 s; none made the mission unhealthy.
+- Coverage: final $E_{cov}$ 0.846, final locational cost 60.1 m². These are
+  NOT comparable with single-host seed 1 (0.369 at 120 s). The failed 20 s run
+  had already moved the vehicles, so this mission started 8–20 m from the
+  seed's spawn poses. A fair comparison needs a fresh simulator start.
+- Artifacts: `output/multihost_sitl/seed_0001/run_120s_skew/` (summary,
+  `run_overview.png`, `coverage_metrics.png`, `timing_cycles.png`).
+- Remaining: fresh full replays (900 s) with core pinning on jeff, a
+  comparison with single-host, and a field clock-sync check (laptop as chrony
+  server for the Jetsons).
+
+### Multi-host batch runner (2026-11-25)
+
+New runner: `docker/sitl_batch_multihost.py`, started as
+`docker/sitl_batch.py --sim-host ...`; the single-host path is unchanged.
+- **Split:** the laptop runs only the field-laptop services (central,
+  frame-registry, takeoff, mission, recorder). Over SSH, the sim host runs
+  MULLET headless and one agent compose project per vehicle. Both sides use the
+  DDS interface overrides.
+- **Replay:** `--replay-from output/sitl/batch/batch20_900s` reuses each seed's
+  scenario and MULLET session. Only `time.max_clock_skew_s` and the ROS domain
+  change. Seeds 1, 2, 4, 9 and 11 also regenerate identically.
+- **Pinning:**
+  - laptop: central on 0,1; frame-registry and recorder on 2 (as single-host)
+  - jeff: agents on E-cores 16–19, simulator on E-cores 8–15 and 20–23. The
+    P-cores 0–7 are left to other users.
+- **Per-run additions:**
+  - `clock_offset.json`, measured before takeoff and after the mission. The run
+    aborts if the offset exceeds half the tolerance.
+  - `docker_stats.jsonl` for both hosts (`host` field).
+  - `sim_host_load.jsonl` (jeff busy %, load, clocks, temperature).
+- **Commands:** `--check` runs the read-only preflight (15 checks) and `--stop`
+  cleans up both hosts.
+- **Runbook:** `docker/MULTIHOST_SITL.md`.
+- **Tests:** `tests/test_sitl_batch_multihost.py`, 10 passed.
+
+Validation: `validation_seed1_120s`, a fresh start of seed 1, 120 s.
+- Preflight: 15/15 ok. Clock offset 0.39 ms, minimum round trip 2.7 ms.
+- Phases: MULLET start 5.9 s, MFGP start 3.6 s, takeoff 63.8 s, mission
+  126.3 s. Success, with HOLD confirmed.
+- Clock offset (sim minus laptop): 0.24 ms before takeoff, 0.12 ms after.
+- 0 missing sequences in every stream. One registry generation for the whole
+  mission.
+- Start positions match the single-host seed 1 run within 0.1 m.
+- Trajectories match the single-host run within about 1 m up to 30 s. They
+  diverge after that (10–20 m by 120 s), as closed-loop runs with different
+  scheduling do.
+- Instantaneous $E_{cov}$ at 120 s: 0.773 multi-host versus 0.369
+  single-host. A single instant of this footprint metric is noisy;
+  single-host itself goes 0.489 → 0.437 → 0.369 between 60 and 120 s. Coverage
+  comparisons must therefore use time-averages over the 900 s runs, and with
+  5 seeds they are indicative only.
+- jeff during the run: another user's container (`ma-sipp`) used about 287%
+  CPU. jeff was 19% busy on average, load 5.1, package temperature 74 °C.
+  Our agents used about 4.8% of a core each and the simulator about 92%.
+- Laptop: central about 11%, frame-registry 4.5%, recorder 28%.
+- Both hosts were left clean.
+
+Ready for 5 × 900 s on seeds 1, 2, 4, 9 and 11 (command in
+`docker/MULTIHOST_SITL.md`).
+
+### Multi-host 5 × 900 s batch: first attempt aborted; observed-command limit made configurable (2026-11-25)
+
+First launch of `mh_batch5_900s` (seeds 1 2 4 9 11, 900 s), started 15:56
+after a 15/15 preflight (clock offset −0.56 ms):
+- Seed 1: takeoff of all four vehicles succeeded (uav_1's first takeoff goal was
+  rejected and retried). The mission held at 20.2 s with
+  `pipeline_unhealthy: uav_1, uav_3: no observed fresh ROS command`.
+- Cause: `docker/ros_readiness.py` held the mission whenever the laptop's last
+  observed command for any vehicle was older than a fixed 0.25 s. In multi-host
+  SITL those commands reach the laptop over Wi-Fi; the largest observed gap was
+  0.27 s while every agent kept commanding at 19.98 Hz on jeff. Clock offset
+  stayed at −0.80/−0.87 ms (before/after), so the clock-skew tolerance was not
+  involved.
+- The batch was stopped during seed 2's takeoff; both hosts were cleaned with
+  `--stop`. The partial outputs remain in
+  `output/multihost_sitl/batch/mh_batch5_900s` (not usable as results).
+
+Fix:
+- New manifest key `time.observed_command_max_age_s` (default 0.25 s, valid
+  range (0, 5] s), parsed by
+  `docker/deployment_settings.py::observed_command_max_age_from_manifest`.
+- The check is now the pure function
+  `docker/deployment_readiness.py::stale_command_reasons`, used by
+  `ReadinessNode.report`.
+- `docker/sitl_batch_multihost.py` writes 1.0 s into every multi-host scenario
+  (`--observed-command-max-age`, default 1.0). Single-host behavior is
+  unchanged.
+- `docs/mathematical_formulation.md`: new section "Observed-command
+  mission-health limit".
+
+Tests:
+- New `tests/test_observed_command_max_age.py`; updated
+  `tests/test_sitl_batch_multihost.py` (the replay now also sets this key).
+  `tests/test_observed_command_max_age.py`, `tests/test_sitl_batch_multihost.py`
+  and `tests/test_clock_skew_tolerance.py`: 36 passed.
+- Full suite: 683 passed, 5 failed. The same 5 fail with these changes stashed
+  (`test_coupled_config`, `test_deploy_cli`, `test_final_multifidelity_plot`,
+  `test_multifidelity_ablation_pipeline`, `test_run_multifidelity_cli`); they
+  are unrelated and predate this change.
+
+### Multi-host 5 × 900 s batch `mh_batch5_900s_r2` (2026-11-25, 16:07–17:31)
+
+Rerun with `time.observed_command_max_age_s: 1.0` and the rebuilt image
+(source hash `f6bb3266…` on both hosts; preflight 15/15). Command:
+`docker/sitl_batch.py --sim-host ars-admin@192.168.50.109 --sim-ip 192.168.50.109 --laptop-ip 192.168.50.193 --seeds 1 2 4 9 11 --duration 900 --replay-from output/sitl/batch/batch20_900s --batch-name mh_batch5_900s_r2`.
+
+- Result: 5/5 succeeded. Every mission reached `duration_elapsed` (905–906 s) with
+  HOLD confirmed. Takeoff took 61.6–64.5 s.
+- Largest laptop-observed command gap per seed: 0.19, 0.22, 0.17, 0.18 and
+  0.17 s. All are below the old 0.25 s limit, so the first attempt's 0.27 s gap
+  was an occasional stall.
+- Clock offset (sim minus laptop) drifted from +0.84 ms to −2.84 ms over
+  85 min, within the 20 ms tolerance.
+
+900 s time-averages, multi-host vs single-host `batch20_900s`, same seeds
+(mean ± sd over 5; paired difference):
+
+| Metric | Multi-host | Single-host | Paired diff |
+|---|---|---|---|
+| Time-avg coverage effectiveness | 0.502 ± 0.211 | 0.458 ± 0.162 | +0.045 |
+| Time-avg locational cost | 86.6 ± 22.7 | 93.0 ± 21.2 | −6.4 |
+| Laptop GP update p50 (ms) | 164.6 ± 13.5 | 145.5 ± 4.0 | +19.2 |
+| Laptop GP update p95 (ms) | 190.1 ± 7.2 | 157.5 ± 4.3 | +32.6 |
+| Laptop GP update max (ms) | 285.3 ± 24.1 | 238.6 ± 58.3 | +46.7 |
+| Central core utilization (%) | 12.9 ± 2.1 | 10.8 ± 1.1 | +2.1 |
+
+- Coverage is not degraded by the cross-host split. The differences are within
+  the run-to-run spread (n = 5, indicative only).
+- Regression to note: the central GP update on the laptop is about 13–20 %
+  slower in every seed. The GP work is identical, so the cause is the laptop's
+  conditions, not the estimator (for example Wi-Fi/DDS interrupt load or
+  thermal state); it has not been investigated. Every update stays well inside
+  the 1 s update period.
+- Figures: `output/multihost_sitl/batch/mh_batch5_900s_r2/batch_coverage.png`,
+  `batch_timing.png`, and `paper/*.pdf`.
+
+Figure labels (2026-11-26):
+- The "Publish target" component is relabelled "Data exchange" in
+  `evaluation/sitl_batch_summary.py` and `evaluation/sitl_batch_analysis.py`.
+  It times JSON serialization plus the DDS publish of the target
+  (`docker/ros_central.py::_publish_target`), not network transit.
+- `evaluation/plot_sitl_batch_publication.py` now keeps "Data exchange" as its
+  own band instead of folding it into "Other".
+- Regenerated: the pooled PNGs and `paper/*.pdf` for `mh_batch5_900s_r2` and
+  `batch20_900s` (all 20 runs, as before). The earlier
+  `batch20_300s/paper_excl_seed_0012_0013/` figures were not regenerated.
+- Tests: `tests/test_sitl_batch_analysis.py`, 7 passed.

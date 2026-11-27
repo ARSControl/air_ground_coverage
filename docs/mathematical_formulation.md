@@ -1427,7 +1427,8 @@ the future. Agent commands and local status expire independently from the
 frame offsets, poses, altitude/state diagnostics, both retained fidelities,
 and proposals. `docker/ros_readiness.py` requires three successful evaluations
 at 0.5 s intervals; MISSION checks additionally require observed fresh command
-traffic. It records existing message values and command inter-arrival statistics;
+traffic (age limit `time.observed_command_max_age_s`, default 0.25 s; see the
+observed-command health limit below). It records existing message values and command inter-arrival statistics;
 it does not control the vehicles. Readiness is an operational SITL check,
 not validation for physical flight. `docker/plot_readiness.py` displays those
 recorded arrays without rerunning estimation or control.
@@ -2279,3 +2280,107 @@ rejected. The equations of the filter and of the replacement step are the ones
 documented above; no mathematical change. Configuration:
 `configs/baseline_comparison_a3_g7_deployment_retention.yaml` ($B=1000$,
 `on_full: information`, $s=10$).
+
+## Cross-host timestamp freshness tolerance
+
+**Ideal formulation.** If every host shares one clock, a packet stamped at
+$t_s$ and checked at local time $t$ has age $a=t-t_s\ge0$. A freshness rule
+with limit $A$ accepts it when $0\le a\le A$.
+
+**Implemented formulation.** Hosts actually have offset clocks. Let
+$c_r(\tau)=\tau+\epsilon_r$ be the clock of host $r$. A packet sent by host $s$
+at true time $\tau_s$ and received after delay $d\ge0$ on host $r$ has apparent
+age
+
+$$
+a=c_r(\tau_s+d)-c_s(\tau_s)=d+(\epsilon_r-\epsilon_s).
+$$
+
+If the sender's clock is ahead ($\epsilon_s>\epsilon_r$) by more than $d$,
+then $a<0$, and the strict rule rejects a packet that is actually fresh. With
+the manifest value $\sigma=$ `time.max_clock_skew_s` (default $0$), every
+freshness check that compares a timestamp from another host accepts
+
+$$
+-\sigma\le t-t_s\le A,
+$$
+
+and every check of the form $t_s\le t<t_e$, for a lease, a published offset or
+a velocity proposal, accepts $t_s\le t+\sigma$ while leaving the expiry
+condition $t<t_e$ unchanged. The default $\sigma=0$ reproduces the previous
+rules exactly. Validation requires $0\le\sigma\le0.1$ s and that $\sigma$ be
+below $\min(A_{pose},A_{obs},A_{plan})$. Freshness checks whose timestamp is
+made on the same host, such as the agent's own heartbeat for sampling and
+commanding, remain strict ($\sigma=0$).
+
+The tolerance only stops small, synchronized offsets from causing false
+rejections. It does not synchronize clocks, and it does not correct an offset
+larger than $\sigma$; that remains a deployment requirement (chrony or NTP).
+
+**Measured motivation.** In the first multi-host SITL run (laptop and jeff over
+mullnet, both on NTP), jeff's clock was about 0.8 ms ahead of the laptop's
+(0.62–1.60 ms). The one-way delay was often below that offset, and
+jeff-stamped records arrived with apparent ages down to $-0.1$ ms. The frame
+registry treated each negative-age heartbeat as invalid and cleared that
+vehicle, so its generation reached 3142 before the mission (157 single-host),
+and a clear during motion aborted the mission at 20 s.
+
+Equation-to-code map:
+- `docker/deployment_settings.py`: `clock_skew_from_manifest` ($\sigma$ and its
+  validation), `age_ok` ($-\sigma\le t-t_s\le A$), and
+  `DeploymentSettings.clock_skew`.
+- `docker/deployment_frame_registry.py`: `FrameRegistry.observe` and
+  `FrameRegistry.offsets`, for heartbeat ages checked on the laptop.
+- `docker/ros_central.py::_on_request`: age of an agent sample request.
+- `docker/deployment_readiness.py::evaluate_readiness`: `fresh` and the age of
+  the last command time. It passes $\sigma$ to `accepted_velocity` for remote
+  plans.
+- `docker/ros_timed_mission.py::held`: age of the HOLD confirmation.
+- `docker/deployment_planner_runtime.py`, `docker/deployment_ground_runtime.py`
+  and `docker/deployment_onboard_planner.py`: ages of the central target and
+  of teammate poses.
+- `docker/mission_lease.py::lease_expiry` and `mission_session`, and the
+  `docker/ros_agent.py::_offsets` start bound: $t_s\le t+\sigma$.
+- `docker/deployment_command_gate.py::accepted_velocity`: optional `clock_skew`
+  argument, default 0. The agent's own command path keeps the default.
+
+### Observed-command mission-health limit (2026-11-25)
+
+**Implemented formulation.** During a timed mission the laptop-side runner
+(`docker/ros_timed_mission.py`) evaluates mission health about every 0.05 s,
+starting 2 s after the start. Let $t^{cmd}_i$ be the laptop receive time of the
+last `MissionCommand` observed for vehicle $i$, and $A_{cmd}=$
+`time.observed_command_max_age_s`. The mission is held with reason
+`pipeline_unhealthy` at the first evaluation time $t$ at which, for some $i$,
+
+$$
+t^{cmd}_i\ \text{is undefined}\quad\text{or}\quad t-t^{cmd}_i>A_{cmd}.
+$$
+
+Both times are on the laptop clock, so $\sigma$ does not enter. The default
+$A_{cmd}=0.25$ s reproduces the previous fixed constant exactly; validation
+requires $0<A_{cmd}\le5$ s. Agents publish commands at 20 Hz (period 0.05 s),
+so $A_{cmd}=0.25$ s tolerates four consecutive missing observations and
+$A_{cmd}=1.0$ s tolerates 19.
+
+$A_{cmd}$ only governs this monitor's abort decision. It does not change any
+command, the agent's own command expiry, the mission lease, or the vehicle-side
+safety checks.
+
+**Measured motivation.** In multi-host SITL the agents command the simulator
+on the sim host, and the laptop only observes those commands across the Wi-Fi
+hop. In the first 900 s multi-host run (seed 1, 2026-11-25) the largest observed
+inter-arrival gap was 0.27 s for uav_1 and uav_3, so the 0.25 s limit held the
+mission at 20 s although the agents' commands were never interrupted on the
+sim host. The multi-host runner therefore writes $A_{cmd}=1.0$ s into each
+scenario (`--observed-command-max-age`). Single-host scenarios omit the key and
+keep 0.25 s.
+
+Equation-to-code map:
+- `docker/deployment_settings.py::observed_command_max_age_from_manifest`:
+  $A_{cmd}$, default and validation.
+- `docker/deployment_readiness.py::stale_command_reasons`: the condition above.
+- `docker/ros_readiness.py::ReadinessNode.report`: applies it when
+  `require_mission` is true.
+- `docker/sitl_batch_multihost.py::seed_inputs`: writes $A_{cmd}$ from
+  `Hosts.observed_command_max_age`.

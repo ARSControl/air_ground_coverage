@@ -26,6 +26,9 @@ docs/latex/*.out
 docs/latex/*.synctex.gz
 docs/latex/*.pdf
 
+# paper
+paper/
+
 # Coding agents files
 AGENTS.md
 docs/architecture/

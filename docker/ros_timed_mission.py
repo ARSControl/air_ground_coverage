@@ -15,7 +15,7 @@ from std_msgs.msg import String
 from std_srvs.srv import Trigger
 import yaml
 
-from docker.deployment_settings import vehicle_endpoint, DeploymentSettings, scenario_path
+from docker.deployment_settings import vehicle_endpoint, DeploymentSettings, age_ok, scenario_path
 from docker.ros_readiness import ReadinessNode
 from docker.timed_mission import MissionClock, health_failure_snapshot
 
@@ -128,7 +128,8 @@ class TimedMissionNode(ReadinessNode):
                 and packet.get("state") == "HOLD"
                 and self.stop_ros_time is not None
                 and packet["timestamp"] >= self.stop_ros_time
-                and 0 <= now - packet["timestamp"] <= self.settings.pose_age
+                and age_ok(now, packet["timestamp"], self.settings.pose_age,
+                           self.settings.clock_skew)
             )
             for vehicle in self.ids
         }
